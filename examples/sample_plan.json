@@ -1,0 +1,132 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.5",
+  "resource_changes": [
+    {
+      "address": "aws_instance.web",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "web",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "ami": "ami-0bbbbbbbbbbbbbbbb",
+          "id": "i-0123456789abcdef0",
+          "instance_type": "t3.small",
+          "monitoring": true,
+          "public_ip": "203.0.113.10",
+          "root_block_device": [{ "volume_size": 16 }],
+          "tags": { "Env": "prod", "Name": "web", "Owner": "platform-team", "kubernetes.io/role": "web" },
+          "tags_all": { "Env": "prod", "Name": "web", "Owner": "platform-team", "kubernetes.io/role": "web" },
+          "vpc_security_group_ids": ["sg-0111", "sg-0222"]
+        },
+        "after": {
+          "ami": "ami-0aaaaaaaaaaaaaaaa",
+          "id": "i-0123456789abcdef0",
+          "instance_type": "t3.micro",
+          "monitoring": false,
+          "root_block_device": [{ "volume_size": 8 }],
+          "tags": { "Env": "dev", "Name": "web" },
+          "tags_all": { "Env": "dev", "Name": "web" },
+          "vpc_security_group_ids": ["sg-0111"]
+        },
+        "after_unknown": {
+          "public_ip": true,
+          "root_block_device": [{}],
+          "tags": {},
+          "tags_all": {},
+          "vpc_security_group_ids": [false]
+        },
+        "before_sensitive": { "root_block_device": [{}], "tags": {}, "tags_all": {}, "vpc_security_group_ids": [false, false] },
+        "after_sensitive": { "root_block_device": [{}], "tags": {}, "tags_all": {}, "vpc_security_group_ids": [false] }
+      }
+    },
+    {
+      "address": "aws_instance.workers[0]",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "workers",
+      "index": 0,
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "ami": "ami-0aaaaaaaaaaaaaaaa", "instance_type": "t3.medium" },
+        "after": { "ami": "ami-0aaaaaaaaaaaaaaaa", "instance_type": "t3.micro" },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_s3_bucket.logs",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "logs",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "bucket": "acme-logs", "force_destroy": true, "id": "acme-logs" },
+        "after": { "bucket": "acme-logs", "force_destroy": false, "id": "acme-logs" },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_db_instance.main",
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "main",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "allocated_storage": 50, "identifier": "acme-db", "password": "rotated-secret", "port": 5432 },
+        "after": { "allocated_storage": 20, "identifier": "acme-db", "password": "change-me", "port": 5432.0 },
+        "after_unknown": {},
+        "before_sensitive": { "password": true },
+        "after_sensitive": { "password": true }
+      }
+    },
+    {
+      "address": "module.network.aws_vpc.main",
+      "module_address": "module.network",
+      "mode": "managed",
+      "type": "aws_vpc",
+      "name": "main",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "cidr_block": "10.0.0.0/16", "enable_dns_hostnames": false },
+        "after": { "cidr_block": "10.0.0.0/16", "enable_dns_hostnames": true },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_iam_role.new",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "new",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "name": "new-role" },
+        "after_unknown": { "arn": true, "id": true }
+      }
+    },
+    {
+      "address": "aws_security_group.legacy",
+      "mode": "managed",
+      "type": "aws_security_group",
+      "name": "legacy",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": { "name": "legacy" },
+        "after": { "name": "legacy-v2" },
+        "after_unknown": { "id": true }
+      }
+    }
+  ]
+}
