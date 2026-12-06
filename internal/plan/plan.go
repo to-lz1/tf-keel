@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/example/tf-keel/internal/ctyconv"
 )
@@ -14,6 +15,8 @@ import (
 // Plan is the subset of the Terraform plan JSON format used by tf-keel.
 type Plan struct {
 	FormatVersion   string           `json:"format_version"`
+	Complete        *bool            `json:"complete"` // Terraform >= 1.8; false with -target
+	Errored         bool             `json:"errored"`
 	ResourceChanges []ResourceChange `json:"resource_changes"`
 }
 
@@ -25,6 +28,8 @@ type ResourceChange struct {
 	Name          string      `json:"name"`
 	Index         interface{} `json:"index"` // set for count / for_each instances
 	Change        Change      `json:"change"`
+
+	moduleKey string // ModuleAddress without instance keys, see ModuleKey
 }
 
 type Change struct {
@@ -40,6 +45,7 @@ type Change struct {
 type ResourceDrift struct {
 	Address       string
 	ModuleAddress string
+	ModuleKey     string // module call path ("a.b"); "" for the root module
 	Type          string
 	Name          string
 	HasIndex      bool
@@ -73,6 +79,14 @@ func Load(path string) (*Plan, error) {
 	if p.FormatVersion == "" {
 		return nil, fmt.Errorf("%s does not look like `terraform show -json` plan output (missing format_version)", path)
 	}
+	for i := range p.ResourceChanges {
+		rc := &p.ResourceChanges[i]
+		key, err := ModuleKey(rc.ModuleAddress)
+		if err != nil {
+			return nil, fmt.Errorf("parse plan JSON %s: %s: %w", path, rc.Address, err)
+		}
+		rc.moduleKey = key
+	}
 	return &p, nil
 }
 
@@ -94,6 +108,7 @@ func (p *Plan) Drifts() []ResourceDrift {
 		rd := ResourceDrift{
 			Address:       rc.Address,
 			ModuleAddress: rc.ModuleAddress,
+			ModuleKey:     rc.moduleKey,
 			Type:          rc.Type,
 			Name:          rc.Name,
 			HasIndex:      rc.Index != nil,
@@ -118,6 +133,61 @@ func (p *Plan) Drifts() []ResourceDrift {
 		}
 	}
 	return out
+}
+
+// Incomplete reports whether the plan may omit resource instances (e.g. it
+// was created with -target), so instances sharing module code cannot all be
+// checked.
+func (p *Plan) Incomplete() bool {
+	return p.Errored || (p.Complete != nil && !*p.Complete)
+}
+
+// Instance is a managed resource instance in the plan, whatever its
+// planned action. It is used to check every instance that shares a piece of
+// module code before that code is rewritten.
+type Instance struct {
+	Address   string
+	ModuleKey string
+	Type      string
+	Name      string
+	change    Change
+}
+
+// Instances returns every managed resource instance in the plan.
+func (p *Plan) Instances() []Instance {
+	var out []Instance
+	for _, rc := range p.ResourceChanges {
+		if rc.Mode != "managed" {
+			continue
+		}
+		out = append(out, Instance{Address: rc.Address, ModuleKey: rc.moduleKey, Type: rc.Type, Name: rc.Name, change: rc.Change})
+	}
+	return out
+}
+
+// Actual returns the real-infrastructure value of a top-level attribute.
+// affected is false for instances a code change cannot touch (they are
+// being deleted or forgotten). A non-empty reason means the value cannot be
+// relied on.
+func (in Instance) Actual(attr string) (v interface{}, affected bool, reason string) {
+	switch strings.Join(in.change.Actions, ",") {
+	case "update", "no-op":
+	case "delete", "forget":
+		return nil, false, ""
+	default:
+		return nil, true, "is planned to " + strings.Join(in.change.Actions, "/")
+	}
+	before, ok := in.change.Before.(map[string]interface{})
+	if !ok {
+		return nil, true, "has no prior value"
+	}
+	if containsTrue(child(in.change.AfterUnknown, attr)) {
+		return nil, true, "has an unknown value for " + attr
+	}
+	if containsTrue(child(in.change.BeforeSensitive, attr)) || containsTrue(child(in.change.AfterSensitive, attr)) {
+		return nil, true, "has a sensitive value for " + attr
+	}
+	return before[attr], true, ""
 }
 
 func (c Change) isUpdate() bool {
