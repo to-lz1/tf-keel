@@ -95,7 +95,7 @@ EOT
 			if d.edit != nil {
 				d.edit.apply()
 			}
-			r := d.result()
+			r := d.result(w)
 			detail := ""
 			if r.Reason != nil {
 				detail = r.Reason.Detail

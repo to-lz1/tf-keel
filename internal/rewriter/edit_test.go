@@ -34,11 +34,11 @@ func TestResolveConflicts(t *testing.T) {
 	applyEdits(ds)
 
 	for i, want := range []report.Status{report.Fixed, report.Fixed, report.Skipped, report.Skipped} {
-		if got := ds[i].result(); got.Status != want {
+		if got := ds[i].result(&Workspace{}); got.Status != want {
 			t.Errorf("ds[%d] status = %v, want %v (%s)", i, got.Status, want, got.Reason)
 		}
 	}
-	if r := ds[2].result().Reason; r.Code != reason.ConflictingChanges || !strings.Contains(r.Detail, "from a.y1, a.y2") {
+	if r := ds[2].result(&Workspace{}).Reason; r.Code != reason.ConflictingChanges || !strings.Contains(r.Detail, "from a.y1, a.y2") {
 		t.Errorf("reason = %+v", r)
 	}
 	if got := string(f.Bytes()); !strings.Contains(got, "x = 2") || !strings.Contains(got, "y = 1") {
