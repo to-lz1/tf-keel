@@ -35,6 +35,7 @@ func TestRunRewritesSample(t *testing.T) {
 		`vpc_security_group_ids = ["sg-0111", "sg-0222"]`,
 		`"kubernetes.io/role" = "web"`,
 		`force_destroy = true`,
+		`volume_size = 16`,
 		`allocated_storage = 50`,
 		`ami           = var.ami_id # expression: will be skipped`,
 		`password          = "change-me"`,

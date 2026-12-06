@@ -69,11 +69,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return exitError
 	}
-	if len(ws.Files) == 0 {
+	if len(ws.RootFiles()) == 0 {
 		fmt.Fprintf(stderr, "warning: no .tf files found in %s\n", *dir)
 	}
 
-	results := ws.Apply(p.Drifts())
+	results := ws.Apply(p)
 
 	if !*dryRun {
 		if err := ws.Save(); err != nil {
@@ -82,7 +82,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	report.Render(stdout, results, *dryRun)
+	report.Render(stdout, results, ws.Warnings(), *dryRun)
 	if *dryRun {
 		printDiffs(stdout, ws, *dir)
 	}

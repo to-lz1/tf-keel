@@ -22,6 +22,7 @@ type Result struct {
 	Code      string // value in .tf (plan "after")
 	Actual    string // value in real infrastructure (plan "before")
 	File      string
+	Via       string // how the fix reaches the attribute, if not written in place
 	Status    Status
 	Reason    string
 }
@@ -45,8 +46,9 @@ func HasSkipped(results []Result) bool {
 	return false
 }
 
-// Render writes the Markdown summary.
-func Render(w io.Writer, results []Result, dryRun bool) {
+// Render writes the Markdown summary. warnings are shown at the top so they
+// remain visible when the output is used as a PR description.
+func Render(w io.Writer, results []Result, warnings []string, dryRun bool) {
 	var fixed, skipped []Result
 	for _, r := range results {
 		if r.Status == Fixed {
@@ -61,6 +63,9 @@ func Render(w io.Writer, results []Result, dryRun bool) {
 	if dryRun {
 		fmt.Fprintln(w, "> **Dry-run**: no files were modified.")
 		fmt.Fprintln(w)
+	}
+	for _, msg := range warnings {
+		fmt.Fprintf(w, "> ⚠️ **Warning**: %s\n\n", strings.ReplaceAll(msg, "\n", " "))
 	}
 	if len(results) == 0 {
 		fmt.Fprintln(w, "No drift detected in `update` resource changes. :tada:")
@@ -78,8 +83,12 @@ func Render(w io.Writer, results []Result, dryRun bool) {
 		fmt.Fprintln(w, "| Resource | Attribute | Code (after) → Actual (before) | File |")
 		fmt.Fprintln(w, "|---|---|---|---|")
 		for _, r := range fixed {
+			file := code(r.File)
+			if r.Via != "" {
+				file += " (" + cell(r.Via) + ")"
+			}
 			fmt.Fprintf(w, "| %s | %s | %s → %s | %s |\n",
-				code(r.Address), code(r.Attribute), code(r.Code), code(r.Actual), code(r.File))
+				code(r.Address), code(r.Attribute), code(r.Code), code(r.Actual), file)
 		}
 		fmt.Fprintln(w)
 	}
