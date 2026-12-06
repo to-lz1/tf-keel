@@ -2,6 +2,7 @@ package rewriter
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -74,6 +75,12 @@ EOT
 		{"dyn", `[]`, report.Skipped, "nested block", ""},
 		{"missing", `"z"`, report.Skipped, "not explicitly defined", ""},
 	}
+	dir := t.TempDir()
+	boundary, err := newWriteBoundary(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &Workspace{Root: dir, boundary: boundary}
 	for _, tc := range cases {
 		t.Run(tc.attr+"="+tc.before, func(t *testing.T) {
 			f, diags := hclwrite.ParseConfig([]byte(src), "t.tf", hcl.InitialPos)
@@ -81,11 +88,15 @@ EOT
 				t.Fatal(diags)
 			}
 			body := f.Body().Blocks()[0].Body()
-			ad := plan.AttrDrift{Name: tc.attr, Before: decode(t, tc.before), After: "old"}
+			ad := plan.AttrDrift{Name: tc.attr, Path: []string{tc.attr}, Before: decode(t, tc.before), After: "old"}
+			file := &File{Path: filepath.Join(dir, "t.tf"), AST: f}
 
-			status, reason := applyAttr(body, ad)
-			if status != tc.wantStatus || !strings.Contains(reason, tc.wantReason) {
-				t.Fatalf("got (%v, %q), want (%v, ~%q)", status, reason, tc.wantStatus, tc.wantReason)
+			d := w.planAttr(dir, decision{ad: ad, file: file}, body)
+			if d.edit != nil {
+				d.edit.apply()
+			}
+			if r := d.result(); r.Status != tc.wantStatus || !strings.Contains(r.Reason, tc.wantReason) {
+				t.Fatalf("got (%v, %q), want (%v, ~%q)", r.Status, r.Reason, tc.wantStatus, tc.wantReason)
 			}
 			if tc.wantTokens != "" {
 				got := strings.TrimSpace(string(body.GetAttribute(tc.attr).Expr().BuildTokens(nil).Bytes()))

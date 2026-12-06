@@ -19,11 +19,7 @@ import (
 func (w *Workspace) varSites(dir, name string) ([]site, string) {
 	var sites []site
 	for _, f := range w.byDir[dir] {
-		file, diags := hclsyntax.ParseConfig(f.AST.Bytes(), f.Path, hcl.InitialPos)
-		if diags.HasErrors() {
-			return nil, "cannot parse " + f.Path
-		}
-		for _, b := range file.Body.(*hclsyntax.Body).Blocks {
+		for _, b := range f.syntax.Blocks {
 			if b.Type == "variable" && len(b.Labels) == 1 && b.Labels[0] == name {
 				continue // its own validation rules
 			}

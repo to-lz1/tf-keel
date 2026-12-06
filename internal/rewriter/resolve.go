@@ -18,6 +18,20 @@ var errNonLocal = errors.New("non-local module")
 // module block, so a stale (or tampered) manifest cannot redirect writes to
 // a directory the reviewed .tf code does not point at.
 func (w *Workspace) moduleDir(key string) (string, error) {
+	if r, ok := w.dirCache[key]; ok {
+		return r.dir, r.err
+	}
+	dir, err := w.resolveModuleDir(key)
+	w.dirCache[key] = dirResult{dir, err}
+	return dir, err
+}
+
+type dirResult struct {
+	dir string
+	err error
+}
+
+func (w *Workspace) resolveModuleDir(key string) (string, error) {
 	if key == "" {
 		return w.Root, nil
 	}

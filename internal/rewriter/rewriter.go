@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/example/tf-keel/internal/ctyconv"
@@ -28,6 +29,8 @@ type File struct {
 	AST      *hclwrite.File
 	dirty    bool
 	symlink  bool // read for analysis only; Save would replace the link
+
+	syntax *hclsyntax.Body // Original parsed for analysis; never modified
 }
 
 // Workspace is the set of *.tf files of the root module directory and of
@@ -42,7 +45,7 @@ type Workspace struct {
 	instances  []plan.Instance
 	incomplete bool
 	warnings   []string
-	addedArgs  map[addedArg]bool
+	dirCache   map[string]dirResult
 }
 
 type blockRef struct {
@@ -55,7 +58,7 @@ type blockRef struct {
 // A syntax error in any file aborts, since rewriting a directory we cannot
 // fully understand is unsafe.
 func Load(dir string) (*Workspace, error) {
-	ws := &Workspace{Root: filepath.Clean(dir), byDir: map[string][]*File{}, addedArgs: map[addedArg]bool{}}
+	ws := &Workspace{Root: filepath.Clean(dir), byDir: map[string][]*File{}, dirCache: map[string]dirResult{}}
 	if err := ws.loadDir(ws.Root); err != nil {
 		return nil, err
 	}
@@ -114,9 +117,14 @@ func (w *Workspace) loadDir(dir string) error {
 		if diags.HasErrors() {
 			return fmt.Errorf("parse %s: %s", p, diags.Error())
 		}
+		syn, diags := hclsyntax.ParseConfig(src, p, hcl.InitialPos)
+		if diags.HasErrors() {
+			return fmt.Errorf("parse %s: %s", p, diags.Error())
+		}
 		files = append(files, &File{
 			Path: p, Mode: info.Mode().Perm(), Original: src, AST: f,
 			symlink: linfo.Mode()&fs.ModeSymlink != 0,
+			syntax:  syn.Body.(*hclsyntax.Body),
 		})
 	}
 	w.byDir[dir] = files
@@ -137,32 +145,43 @@ func (w *Workspace) Warnings() []string {
 
 // Apply rewrites the in-memory ASTs for every drift it can safely fix and
 // returns one Result per drifted attribute.
+//
+// All fixes are planned against the unmodified code first, then conflicts
+// are resolved and the edits applied, so one fix never sees another's
+// result.
 func (w *Workspace) Apply(p *plan.Plan) []report.Result {
 	w.instances = p.Instances()
 	w.incomplete = p.Incomplete()
 
-	var results []report.Result
+	var ds []decision
 	moduleSkipped := false
 	for _, rd := range p.Drifts() {
 		if rd.ModuleKey != "" && w.manifest == nil {
 			moduleSkipped = true
 		}
-		results = append(results, w.applyResource(rd)...)
+		ds = append(ds, w.planResource(rd)...)
 	}
 	if moduleSkipped {
 		w.warnings = append(w.warnings, fmt.Sprintf(
 			"`%s` not found, so resources inside modules were skipped. Run `terraform init` before tf-keel.",
 			filepath.ToSlash(modules.Path(w.Root))))
 	}
+
+	resolveConflicts(ds)
+	applyEdits(ds)
+	results := make([]report.Result, len(ds))
+	for i, d := range ds {
+		results[i] = d.result()
+	}
 	return results
 }
 
-func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
-	skipAll := func(reason string) []report.Result {
-		out := make([]report.Result, 0, len(rd.Attrs))
+func (w *Workspace) planResource(rd plan.ResourceDrift) []decision {
+	skipAll := func(reason string) []decision {
+		out := make([]decision, 0, len(rd.Attrs))
 		for _, ad := range rd.Attrs {
 			if !ad.Unknown { // computed values are not drift
-				out = append(out, newResult(rd, ad, "", report.Skipped, reason))
+				out = append(out, decision{rd: rd, ad: ad, reason: reason})
 			}
 		}
 		return out
@@ -187,11 +206,6 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 	if reason != "" {
 		return skipAll(reason)
 	}
-	if rd.ModuleKey == "" {
-		if reason := w.writable(ref.file); reason != "" {
-			return skipAll(reason)
-		}
-	}
 	body := ref.block.Body()
 	if body.GetAttribute("for_each") != nil {
 		return skipAll("for_each resource")
@@ -200,41 +214,45 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 		return skipAll("count resource")
 	}
 
-	var out []report.Result
+	var out []decision
 	for _, top := range rd.Attrs {
 		for _, it := range expand(body, top) {
+			d := decision{rd: rd, ad: it.ad, file: ref.file}
 			if it.reason != "" {
-				out = append(out, newResult(rd, it.ad, ref.file.Path, report.Skipped, it.reason))
+				out = append(out, d.skip(it.reason))
 				continue
 			}
-			fx := fix{file: ref.file}
-			if rd.ModuleKey == "" {
-				fx.status, fx.reason = applyAttr(it.body, it.ad)
-			} else {
-				fx = w.applyModuleAttr(dir, rd, ref.file, it.body, it.ad)
-			}
-			if fx.status == report.Fixed {
-				fx.file.dirty = true
-			}
-			r := newResult(rd, it.ad, fx.file.Path, fx.status, fx.reason)
-			r.Via = fx.via
-			out = append(out, r)
+			out = append(out, w.planAttr(dir, d, it.body))
 		}
 	}
 	return out
 }
 
-// applyAttr rewrites a single attribute to its "before" (actual) value if
-// every safety condition holds.
-func applyAttr(body *hclwrite.Body, ad plan.AttrDrift) (report.Status, string) {
-	attr, reason := lookupAttr(body, ad)
-	if reason == "" {
-		reason = checkLiteral(attr, ad.Before)
-	}
+// planAttr plans the fix for a plain attribute defined in body, in the
+// resource block of d.file. The root module and local modules share this
+// path; module code additionally may take its value from the calling
+// module (var.x), and may be shared by several module instances.
+func (w *Workspace) planAttr(dir string, d decision, body *hclwrite.Body) decision {
+	attr, reason := lookupAttr(body, d.ad)
 	if reason != "" {
-		return report.Skipped, reason
+		return d.skip(reason)
 	}
-	return setValue(body, ad.Name, ad.Before)
+	inModule := d.rd.ModuleKey != ""
+	if name, ok := varName(attr); ok && inModule {
+		return w.planModuleArg(dir, d, name)
+	}
+	if reason := checkLiteral(attr, d.ad.Before); reason != "" {
+		return d.skip(reason)
+	}
+	if reason := w.writable(d.file); reason != "" {
+		return d.skip(reason)
+	}
+	if inModule {
+		if reason := w.checkShared(w.callsDir(dir), []site{{d.rd.Type, d.rd.Name, d.ad.Path}}, d.ad.Before); reason != "" {
+			return d.skip(reason)
+		}
+	}
+	return d.withEdit(newEdit(d.file, body, d.ad.Name, d.ad.Before))
 }
 
 // lookupAttr returns the attribute for a drift after the checks that do
@@ -274,15 +292,6 @@ func checkLiteral(attr *hclwrite.Attribute, actual interface{}) string {
 		return fmt.Sprintf("shape mismatch (.tf is %s, actual is %s)", tfKind, actualKind)
 	}
 	return ""
-}
-
-func setValue(body *hclwrite.Body, name string, actual interface{}) (report.Status, string) {
-	val, err := ctyconv.FromJSON(actual)
-	if err != nil {
-		return report.Skipped, "value conversion failed: " + err.Error()
-	}
-	body.SetAttributeValue(name, val)
-	return report.Fixed, ""
 }
 
 // uniqueBlock finds the single block with the given type and labels in dir.
