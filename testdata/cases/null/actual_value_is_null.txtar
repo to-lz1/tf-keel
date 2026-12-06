@@ -42,3 +42,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `a.b` | `force_destroy` | actual value is null (removed outside Terraform, or not read back by the provider) | `false` → `null` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `actual_null` | 1 |
+

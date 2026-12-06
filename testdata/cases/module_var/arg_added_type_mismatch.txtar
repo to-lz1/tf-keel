@@ -66,3 +66,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `module.m.a.b` | `evict` | actual value does not match type of var.evict (list(string)) | `5` → `10` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `var_type_mismatch` | 1 |
+

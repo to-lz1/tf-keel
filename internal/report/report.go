@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
+
+	"github.com/example/tf-keel/internal/reason"
 )
 
 type Status int
@@ -24,7 +27,7 @@ type Result struct {
 	File      string
 	Via       string // how the fix reaches the attribute, if not written in place
 	Status    Status
-	Reason    string
+	Reason    *reason.Reason // nil when fixed
 }
 
 // FormatValue renders a JSON-decoded value compactly for display.
@@ -99,10 +102,38 @@ func Render(w io.Writer, results []Result, warnings []string, dryRun bool) {
 		fmt.Fprintln(w, "|---|---|---|---|")
 		for _, r := range skipped {
 			fmt.Fprintf(w, "| %s | %s | %s | %s → %s |\n",
-				code(r.Address), code(r.Attribute), cell(r.Reason), code(r.Code), code(r.Actual))
+				code(r.Address), code(r.Attribute), cell(r.Reason.Detail), code(r.Code), code(r.Actual))
 		}
 		fmt.Fprintln(w)
+		renderReasonCounts(w, skipped)
 	}
+}
+
+// renderReasonCounts summarizes skips by reason code, most frequent first.
+// The codes are documented in README.md.
+func renderReasonCounts(w io.Writer, skipped []Result) {
+	counts := map[reason.Code]int{}
+	for _, r := range skipped {
+		counts[r.Reason.Code]++
+	}
+	codes := make([]reason.Code, 0, len(counts))
+	for c := range counts {
+		codes = append(codes, c)
+	}
+	sort.Slice(codes, func(i, j int) bool {
+		if counts[codes[i]] != counts[codes[j]] {
+			return counts[codes[i]] > counts[codes[j]]
+		}
+		return codes[i] < codes[j]
+	})
+	fmt.Fprintln(w, "#### Skipped by reason")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "| Reason code | Count |")
+	fmt.Fprintln(w, "|---|---|")
+	for _, c := range codes {
+		fmt.Fprintf(w, "| %s | %d |\n", code(string(c)), counts[c])
+	}
+	fmt.Fprintln(w)
 }
 
 const maxCellLen = 120

@@ -68,6 +68,12 @@ resource "a" "b" {
 |---|---|---|---|
 | `a.b` | `auth.token` | sensitive attribute | `(sensitive)` → `(sensitive)` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `sensitive` | 1 |
+
 -- want/main.tf --
 resource "a" "b" {
   auth {

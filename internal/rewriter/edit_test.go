@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/example/tf-keel/internal/plan"
+	"github.com/example/tf-keel/internal/reason"
 	"github.com/example/tf-keel/internal/report"
 )
 
@@ -19,9 +20,9 @@ func TestResolveConflicts(t *testing.T) {
 	}
 	body := f.Body().Blocks()[0].Body()
 	mk := func(addr, name string, v string) decision {
-		e, reason := newEdit(nil, body, name, json.Number(v))
-		if reason != "" {
-			t.Fatal(reason)
+		e, r := newEdit(nil, body, name, json.Number(v))
+		if r != nil {
+			t.Fatal(r)
 		}
 		return decision{rd: plan.ResourceDrift{Address: addr}, ad: plan.AttrDrift{Path: []string{name}}, edit: e}
 	}
@@ -37,8 +38,8 @@ func TestResolveConflicts(t *testing.T) {
 			t.Errorf("ds[%d] status = %v, want %v (%s)", i, got.Status, want, got.Reason)
 		}
 	}
-	if r := ds[2].result().Reason; !strings.Contains(r, "conflicting fixes for the same code from a.y1, a.y2") {
-		t.Errorf("reason = %q", r)
+	if r := ds[2].result().Reason; r.Code != reason.ConflictingChanges || !strings.Contains(r.Detail, "from a.y1, a.y2") {
+		t.Errorf("reason = %+v", r)
 	}
 	if got := string(f.Bytes()); !strings.Contains(got, "x = 2") || !strings.Contains(got, "y = 1") {
 		t.Errorf("want x applied once and y untouched:\n%s", got)

@@ -64,3 +64,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `a.b` | `ingress` | mixed static and dynamic blocks: cannot match them to plan values | `[{"from_port":22},{"from_port":80}]` → `[{"from_port":22},{"from_port":81}]` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `nested_dynamic_block` | 1 |
+

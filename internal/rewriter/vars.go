@@ -9,6 +9,8 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
+
+	"github.com/example/tf-keel/internal/reason"
 )
 
 // varSites returns every use of var.<name> in the module code in dir. Only
@@ -16,7 +18,7 @@ import (
 // count/for_each (directly in the resource body or inside single nested
 // blocks) are allowed; any other use (locals, outputs, lifecycle,
 // interpolation, ...) makes the effect unverifiable.
-func (w *Workspace) varSites(dir, name string) ([]site, string) {
+func (w *Workspace) varSites(dir, name string) ([]site, *reason.Reason) {
 	var sites []site
 	for _, f := range w.byDir[dir] {
 		for _, b := range f.syntax.Blocks {
@@ -27,14 +29,14 @@ func (w *Workspace) varSites(dir, name string) ([]site, string) {
 				b.Body.Attributes["count"] == nil && b.Body.Attributes["for_each"] == nil
 			paths, where := varUses(b.Body, name, nil, isResource)
 			if where != "" {
-				return nil, fmt.Sprintf("var.%s is also used in %s (%s)", name, blockDesc(b), where)
+				return nil, reason.New(reason.VarUsedElsewhere, "var.%s is also used in %s (%s)", name, blockDesc(b), where)
 			}
 			for _, p := range paths {
 				sites = append(sites, site{b.Labels[0], b.Labels[1], p})
 			}
 		}
 	}
-	return sites, ""
+	return sites, nil
 }
 
 // resourceMetaBlocks are nested blocks of a resource that do not appear in

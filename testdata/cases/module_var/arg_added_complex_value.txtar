@@ -69,3 +69,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `module.m.a.b` | `evict` | actual value is a nested/complex structure | `5` → `[{"a":1}]` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `actual_complex` | 1 |
+

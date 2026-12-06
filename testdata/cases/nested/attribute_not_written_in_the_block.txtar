@@ -54,3 +54,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `a.b` | `root_block_device.iops` | attribute not explicitly defined in .tf | `4000` → `3000` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `attribute_not_defined` | 1 |
+

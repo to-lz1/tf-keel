@@ -95,8 +95,13 @@ EOT
 			if d.edit != nil {
 				d.edit.apply()
 			}
-			if r := d.result(); r.Status != tc.wantStatus || !strings.Contains(r.Reason, tc.wantReason) {
-				t.Fatalf("got (%v, %q), want (%v, ~%q)", r.Status, r.Reason, tc.wantStatus, tc.wantReason)
+			r := d.result()
+			detail := ""
+			if r.Reason != nil {
+				detail = r.Reason.Detail
+			}
+			if r.Status != tc.wantStatus || !strings.Contains(detail, tc.wantReason) {
+				t.Fatalf("got (%v, %q), want (%v, ~%q)", r.Status, detail, tc.wantStatus, tc.wantReason)
 			}
 			if tc.wantTokens != "" {
 				got := strings.TrimSpace(string(body.GetAttribute(tc.attr).Expr().BuildTokens(nil).Bytes()))

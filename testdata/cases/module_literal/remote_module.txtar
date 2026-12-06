@@ -63,3 +63,9 @@ resource "aws_vpc" "main" {
 |---|---|---|---|
 | `module.network.aws_vpc.main` | `enable_dns_hostnames` | non-local module module.network (source registry.terraform.io/terraform-aws-modules/vpc/aws) | `true` → `false` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `module_non_local` | 1 |
+

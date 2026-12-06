@@ -8,6 +8,7 @@ import (
 
 	"github.com/example/tf-keel/internal/ctyconv"
 	"github.com/example/tf-keel/internal/plan"
+	"github.com/example/tf-keel/internal/reason"
 	"github.com/example/tf-keel/internal/report"
 )
 
@@ -21,12 +22,12 @@ type edit struct {
 	value  cty.Value
 }
 
-func newEdit(file *File, body *hclwrite.Body, name string, actual interface{}) (*edit, string) {
+func newEdit(file *File, body *hclwrite.Body, name string, actual interface{}) (*edit, *reason.Reason) {
 	val, err := ctyconv.FromJSON(actual)
 	if err != nil {
-		return nil, "value conversion failed: " + err.Error()
+		return nil, reason.New(reason.ValueConversion, "value conversion failed: %s", err)
 	}
-	return &edit{file: file, body: body, name: name, actual: actual, value: val}, ""
+	return &edit{file: file, body: body, name: name, actual: actual, value: val}, nil
 }
 
 func (e *edit) apply() {
@@ -49,19 +50,19 @@ type decision struct {
 	rd     plan.ResourceDrift
 	ad     plan.AttrDrift
 	edit   *edit
-	reason string
+	reason *reason.Reason
 	file   *File
 	via    string
 }
 
-func (d decision) skip(reason string) decision {
-	d.edit, d.reason = nil, reason
+func (d decision) skip(r *reason.Reason) decision {
+	d.edit, d.reason = nil, r
 	return d
 }
 
-func (d decision) withEdit(e *edit, reason string) decision {
-	if reason != "" {
-		return d.skip(reason)
+func (d decision) withEdit(e *edit, r *reason.Reason) decision {
+	if r != nil {
+		return d.skip(r)
 	}
 	d.edit = e
 	return d
@@ -94,7 +95,7 @@ func resolveConflicts(ds []decision) {
 			addrs = append(addrs, ds[i].rd.Address)
 		}
 		for _, i := range idx {
-			ds[i] = ds[i].skip("conflicting fixes for the same code from " + strings.Join(addrs, ", "))
+			ds[i] = ds[i].skip(reason.New(reason.ConflictingChanges, "conflicting fixes for the same code from %s", strings.Join(addrs, ", ")))
 		}
 	}
 }

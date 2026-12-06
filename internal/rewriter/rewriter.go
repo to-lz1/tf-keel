@@ -18,6 +18,7 @@ import (
 	"github.com/example/tf-keel/internal/ctyconv"
 	"github.com/example/tf-keel/internal/modules"
 	"github.com/example/tf-keel/internal/plan"
+	"github.com/example/tf-keel/internal/reason"
 	"github.com/example/tf-keel/internal/report"
 )
 
@@ -177,48 +178,48 @@ func (w *Workspace) Apply(p *plan.Plan) []report.Result {
 }
 
 func (w *Workspace) planResource(rd plan.ResourceDrift) []decision {
-	skipAll := func(reason string) []decision {
+	skipAll := func(r *reason.Reason) []decision {
 		out := make([]decision, 0, len(rd.Attrs))
 		for _, ad := range rd.Attrs {
 			if !ad.Unknown { // computed values are not drift
-				out = append(out, decision{rd: rd, ad: ad, reason: reason})
+				out = append(out, decision{rd: rd, ad: ad, reason: r})
 			}
 		}
 		return out
 	}
 
 	if rd.HasIndex {
-		return skipAll("count/for_each resource")
+		return skipAll(reason.New(reason.CountForEach, "count/for_each resource"))
 	}
 	dir := w.Root
 	if rd.ModuleKey != "" {
 		if w.manifest == nil {
-			return skipAll("resource inside module (" + rd.ModuleAddress + "): modules.json not found")
+			return skipAll(reason.New(reason.ModuleManifestMissing, "resource inside module (%s): modules.json not found", rd.ModuleAddress))
 		}
-		d, err := w.moduleDir(rd.ModuleKey)
-		if err != nil {
-			return skipAll(err.Error())
+		d, r := w.moduleDir(rd.ModuleKey)
+		if r != nil {
+			return skipAll(r)
 		}
 		dir = d
 	}
 
-	ref, reason := w.uniqueBlock(dir, "resource", rd.Type, rd.Name)
-	if reason != "" {
-		return skipAll(reason)
+	ref, r := w.uniqueBlock(dir, "resource", rd.Type, rd.Name)
+	if r != nil {
+		return skipAll(r)
 	}
 	body := ref.block.Body()
 	if body.GetAttribute("for_each") != nil {
-		return skipAll("for_each resource")
+		return skipAll(reason.New(reason.CountForEach, "for_each resource"))
 	}
 	if body.GetAttribute("count") != nil {
-		return skipAll("count resource")
+		return skipAll(reason.New(reason.CountForEach, "count resource"))
 	}
 
 	var out []decision
 	for _, top := range rd.Attrs {
 		for _, it := range expand(body, top) {
 			d := decision{rd: rd, ad: it.ad, file: ref.file}
-			if it.reason != "" {
+			if it.reason != nil {
 				out = append(out, d.skip(it.reason))
 				continue
 			}
@@ -233,23 +234,23 @@ func (w *Workspace) planResource(rd plan.ResourceDrift) []decision {
 // path; module code additionally may take its value from the calling
 // module (var.x), and may be shared by several module instances.
 func (w *Workspace) planAttr(dir string, d decision, body *hclwrite.Body) decision {
-	attr, reason := lookupAttr(body, d.ad)
-	if reason != "" {
-		return d.skip(reason)
+	attr, r := lookupAttr(body, d.ad)
+	if r != nil {
+		return d.skip(r)
 	}
 	inModule := d.rd.ModuleKey != ""
 	if name, ok := varName(attr); ok && inModule {
 		return w.planModuleArg(dir, d, name)
 	}
-	if reason := checkLiteral(attr, d.ad.Before); reason != "" {
-		return d.skip(reason)
+	if r := checkLiteral(attr, d.ad.Before); r != nil {
+		return d.skip(r)
 	}
-	if reason := w.writable(d.file); reason != "" {
-		return d.skip(reason)
+	if r := w.writable(d.file); r != nil {
+		return d.skip(r)
 	}
 	if inModule {
-		if reason := w.checkShared(w.callsDir(dir), []site{{d.rd.Type, d.rd.Name, d.ad.Path}}, d.ad.Before); reason != "" {
-			return d.skip(reason)
+		if r := w.checkShared(w.callsDir(dir), []site{{d.rd.Type, d.rd.Name, d.ad.Path}}, d.ad.Before); r != nil {
+			return d.skip(r)
 		}
 	}
 	return d.withEdit(newEdit(d.file, body, d.ad.Name, d.ad.Before))
@@ -257,45 +258,45 @@ func (w *Workspace) planAttr(dir string, d decision, body *hclwrite.Body) decisi
 
 // lookupAttr returns the attribute for a drift after the checks that do
 // not depend on its expression.
-func lookupAttr(body *hclwrite.Body, ad plan.AttrDrift) (*hclwrite.Attribute, string) {
+func lookupAttr(body *hclwrite.Body, ad plan.AttrDrift) (*hclwrite.Attribute, *reason.Reason) {
 	if ad.Sensitive {
-		return nil, "sensitive attribute"
+		return nil, reason.New(reason.Sensitive, "sensitive attribute")
 	}
 	if blocks, dynamic := nestedBlocks(body, ad.Name); len(blocks) > 0 || dynamic {
-		return nil, "nested block"
+		return nil, reason.New(reason.NestedBlock, "nested block")
 	}
 	attr := body.GetAttribute(ad.Name)
 	if attr == nil {
-		return nil, "attribute not explicitly defined in .tf"
+		return nil, reason.New(reason.AttributeNotDefined, "attribute not explicitly defined in .tf")
 	}
 	if ad.Before == nil {
 		// Usually not drift: e.g. attributes the provider does not read back
 		// (null right after import). Removing the attribute is unsafe.
-		return nil, "actual value is null (removed outside Terraform, or not read back by the provider)"
+		return nil, reason.New(reason.ActualNull, "actual value is null (removed outside Terraform, or not read back by the provider)")
 	}
-	return attr, ""
+	return attr, nil
 }
 
-// checkLiteral reports why attr cannot be overwritten with actual, or ""
+// checkLiteral reports why attr cannot be overwritten with actual, or nil
 // if its expression is a literal of the same shape, or the null literal
 // (which any actual value may replace).
-func checkLiteral(attr *hclwrite.Attribute, actual interface{}) string {
-	tfKind, reason := classifyAttr(attr)
-	if reason != "" {
-		return reason
+func checkLiteral(attr *hclwrite.Attribute, actual interface{}) *reason.Reason {
+	tfKind, r := classifyAttr(attr)
+	if r != nil {
+		return r
 	}
 	actualKind := ctyconv.KindOf(actual)
 	if actualKind == ctyconv.KindComplex {
-		return "actual value is a nested/complex structure"
+		return reason.New(reason.ActualComplex, "actual value is a nested/complex structure")
 	}
 	if tfKind != actualKind && tfKind != ctyconv.KindNull {
-		return fmt.Sprintf("shape mismatch (.tf is %s, actual is %s)", tfKind, actualKind)
+		return reason.New(reason.ShapeMismatch, "shape mismatch (.tf is %s, actual is %s)", tfKind, actualKind)
 	}
-	return ""
+	return nil
 }
 
 // uniqueBlock finds the single block with the given type and labels in dir.
-func (w *Workspace) uniqueBlock(dir, typ string, labels ...string) (blockRef, string) {
+func (w *Workspace) uniqueBlock(dir, typ string, labels ...string) (blockRef, *reason.Reason) {
 	refs := w.findBlocks(dir, typ, labels...)
 	switch len(refs) {
 	case 0:
@@ -303,11 +304,11 @@ func (w *Workspace) uniqueBlock(dir, typ string, labels ...string) (blockRef, st
 		if dir != w.Root {
 			where = filepath.ToSlash(dir)
 		}
-		return blockRef{}, fmt.Sprintf("%s block not found in %s", typ, where)
+		return blockRef{}, reason.New(reason.BlockNotFound, "%s block not found in %s", typ, where)
 	case 1:
-		return refs[0], ""
+		return refs[0], nil
 	default:
-		return blockRef{}, fmt.Sprintf("%s block defined in %d places (override file?)", typ, len(refs))
+		return blockRef{}, reason.New(reason.BlockDuplicated, "%s block defined in %d places (override file?)", typ, len(refs))
 	}
 }
 
@@ -367,7 +368,7 @@ func writeAtomic(path string, data []byte, mode fs.FileMode) error {
 	return os.Rename(tmpName, path)
 }
 
-func newResult(rd plan.ResourceDrift, ad plan.AttrDrift, file string, status report.Status, reason string) report.Result {
+func newResult(rd plan.ResourceDrift, ad plan.AttrDrift, file string, status report.Status, why *reason.Reason) report.Result {
 	r := report.Result{
 		Address:   rd.Address,
 		Attribute: strings.Join(ad.Path, "."),
@@ -375,7 +376,7 @@ func newResult(rd plan.ResourceDrift, ad plan.AttrDrift, file string, status rep
 		Actual:    report.FormatValue(ad.Before),
 		File:      file,
 		Status:    status,
-		Reason:    reason,
+		Reason:    why,
 	}
 	if ad.Sensitive {
 		r.Code, r.Actual = "(sensitive)", "(sensitive)"

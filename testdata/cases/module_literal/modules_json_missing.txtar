@@ -49,3 +49,9 @@ resource "aws_vpc" "main" {
 |---|---|---|---|
 | `module.network.aws_vpc.main` | `enable_dns_hostnames` | resource inside module (module.network): modules.json not found | `true` → `false` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `module_manifest_missing` | 1 |
+

@@ -62,3 +62,9 @@ resource "aws_vpc" "main" {
 |---|---|---|---|
 | `module.network.aws_vpc.main` | `enable_dns_hostnames` | plan is incomplete (-target?); cannot check every instance sharing the module code | `true` → `false` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `plan_incomplete` | 1 |
+

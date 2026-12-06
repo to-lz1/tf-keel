@@ -61,3 +61,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `a.b` | `ingress` | 2 blocks in .tf (2 in actual): only a single block can be matched to plan values | `[{"from_port":443},{"from_port":80}]` → `[{"from_port":443},{"from_port":8080}]` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `nested_multiple_blocks` | 1 |
+

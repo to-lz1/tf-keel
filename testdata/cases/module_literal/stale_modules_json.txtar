@@ -62,3 +62,9 @@ resource "aws_vpc" "main" {
 |---|---|---|---|
 | `module.network.aws_vpc.main` | `enable_dns_hostnames` | modules.json is out of date for module.network (re-run terraform init) | `true` → `false` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `module_manifest_stale` | 1 |
+

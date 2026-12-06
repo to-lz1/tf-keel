@@ -90,3 +90,9 @@ resource "aws_vpc" "main" {
 |---|---|---|---|
 | `module.a.aws_vpc.main` | `enable_dns_hostnames` | shared module code: actual enable_dns_hostnames differs on module.b.aws_vpc.main | `true` → `false` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `shared_mismatch` | 1 |
+

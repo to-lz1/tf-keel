@@ -72,3 +72,9 @@ resource "aws_vpc" "main" {
 |---|---|---|---|
 | `module.network.aws_vpc.main` | `enable_dns_hostnames` | argument dns of module "network": expression/variable reference (var.root_dns) | `true` → `false` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `module_argument_not_literal` | 1 |
+

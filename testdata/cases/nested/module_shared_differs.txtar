@@ -111,3 +111,9 @@ resource "aws_instance" "i" {
 | `module.a.aws_instance.i` | `root_block_device.volume_size` | shared module code: actual root_block_device.volume_size differs on module.b.aws_instance.i | `8` → `20` |
 | `module.b.aws_instance.i` | `root_block_device.volume_size` | shared module code: actual root_block_device.volume_size differs on module.a.aws_instance.i | `8` → `30` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `shared_mismatch` | 2 |
+

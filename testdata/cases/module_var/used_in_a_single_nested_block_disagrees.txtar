@@ -104,3 +104,9 @@ resource "aws_instance" "i" {
 |---|---|---|---|
 | `module.network.aws_vpc.main` | `enable_dns_hostnames` | shared module code: actual metadata_options.http_endpoint differs on module.network.aws_instance.i | `true` → `false` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `shared_mismatch` | 1 |
+

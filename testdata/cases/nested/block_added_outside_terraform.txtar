@@ -55,3 +55,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `a.b` | `ebs_block_device` | blocks were added outside Terraform (.tf: 1, actual: 2); adding blocks is not supported | `[{"volume_size":8}]` → `[{"volume_size":8},{"volume_size":100}]` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `nested_block_added` | 1 |
+

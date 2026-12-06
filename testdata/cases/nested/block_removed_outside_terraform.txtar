@@ -48,3 +48,9 @@ resource "a" "b" {
 |---|---|---|---|
 | `a.b` | `ebs_block_device` | block was removed outside Terraform (.tf: 1, actual: 0); removing blocks is not supported | `[{"volume_size":8}]` → `null` |
 
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `nested_block_removed` | 1 |
+
