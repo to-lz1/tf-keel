@@ -52,7 +52,8 @@ terraform fmt
 ### モジュール内のリソース
 
 `terraform init` が生成する `.terraform/modules/modules.json`（`TF_DATA_DIR` を考慮）からモジュールのソースディレクトリを解決します。
-対象はローカルパス（`./`・`../`）のモジュールのみで、`-dir` の外にあっても書き換えます。
+対象はローカルパス（`./`・`../`）のモジュールのみで、`-dir` の外にあっても **`-dir` と同じ git リポジトリ内** なら書き換えます
+（submodule は別リポジトリ扱い。`-dir` が git 管理外の場合は `-dir` 配下のみ）。
 
 - **モジュール内のリテラル**: モジュールのコードを直接書き換える。
 - **`attr = var.x`**: 呼び出し元 `module` ブロックの引数 `x = <リテラル>` を書き換える（1 段のみ）。
@@ -73,6 +74,7 @@ terraform fmt
 | `var.x is not set by module "..." (variable default)` | 呼び出し元で引数未指定（`default` は書き換えない） |
 | `argument x of module "...": ...` | 呼び出し元の引数がリテラルでない（多段の追跡はしない） |
 | `var.x is also used in ...` | `locals`・`output`・ネストブロック・補間など、上記以外で `var.x` を利用 |
+| `outside the git repository of -dir (...)` | 書き込み先が `-dir` のリポジトリ外（`-dir` が git 管理外なら `outside -dir ...`） |
 
 ### 共通
 
@@ -81,6 +83,7 @@ terraform fmt
 | `count/for_each resource` | plan に `index` あり、または block に `count`/`for_each` |
 | `resource block not found in -dir` | 該当 `resource` ブロックなし |
 | `resource block defined in N places` | 複数ファイルで定義（override 等） |
+| `file is a symlink` | 書き込み先 `.tf` がシンボリックリンク（解析には使うが書き換えない） |
 | `sensitive attribute` | `before_sensitive`/`after_sensitive` が true（値はレポートにも出さない） |
 | `nested block` | 同名のサブブロック / `dynamic` ブロック |
 | `attribute not explicitly defined in .tf` | 属性が未記述（デフォルト値からの Drift） |

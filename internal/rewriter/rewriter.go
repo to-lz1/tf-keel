@@ -26,6 +26,7 @@ type File struct {
 	Original []byte
 	AST      *hclwrite.File
 	dirty    bool
+	symlink  bool // read for analysis only; Save would replace the link
 }
 
 // Workspace is the set of *.tf files of the root module directory and of
@@ -35,6 +36,7 @@ type Workspace struct {
 	Files []*File
 
 	byDir      map[string][]*File
+	boundary   writeBoundary
 	manifest   *modules.Manifest // nil if modules.json does not exist
 	instances  []plan.Instance
 	incomplete bool
@@ -55,6 +57,11 @@ func Load(dir string) (*Workspace, error) {
 	if err := ws.loadDir(ws.Root); err != nil {
 		return nil, err
 	}
+	b, err := newWriteBoundary(ws.Root)
+	if err != nil {
+		return nil, err
+	}
+	ws.boundary = b
 	m, err := modules.Load(ws.Root)
 	if err != nil {
 		return nil, err
@@ -86,6 +93,10 @@ func (w *Workspace) loadDir(dir string) error {
 
 	files := []*File{}
 	for _, p := range paths {
+		linfo, err := os.Lstat(p)
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", p, err)
+		}
 		info, err := os.Stat(p)
 		if err != nil {
 			return fmt.Errorf("stat %s: %w", p, err)
@@ -101,7 +112,10 @@ func (w *Workspace) loadDir(dir string) error {
 		if diags.HasErrors() {
 			return fmt.Errorf("parse %s: %s", p, diags.Error())
 		}
-		files = append(files, &File{Path: p, Mode: info.Mode().Perm(), Original: src, AST: f})
+		files = append(files, &File{
+			Path: p, Mode: info.Mode().Perm(), Original: src, AST: f,
+			symlink: linfo.Mode()&fs.ModeSymlink != 0,
+		})
 	}
 	w.byDir[dir] = files
 	w.Files = append(w.Files, files...)
@@ -168,6 +182,11 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 	ref, reason := w.uniqueBlock(dir, "resource", rd.Type, rd.Name)
 	if reason != "" {
 		return skipAll(reason)
+	}
+	if rd.ModuleKey == "" {
+		if reason := w.writable(ref.file); reason != "" {
+			return skipAll(reason)
+		}
 	}
 	body := ref.block.Body()
 	if body.GetAttribute("for_each") != nil {

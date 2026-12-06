@@ -79,6 +79,9 @@ func (w *Workspace) applyModuleAttr(dir string, rd plan.ResourceDrift, ref block
 	if reason := checkLiteral(attr, ad.Before); reason != "" {
 		return skip(reason)
 	}
+	if reason := w.writable(ref.file); reason != "" {
+		return skip(reason)
+	}
 	if reason := w.checkShared(w.callsDir(dir), []site{{rd.Type, rd.Name, ad.Name}}, ad.Before); reason != "" {
 		return skip(reason)
 	}
@@ -100,6 +103,9 @@ func (w *Workspace) applyModuleArg(dir, key, name string, ad plan.AttrDrift, ski
 		return skip(reason)
 	}
 	callDesc := fmt.Sprintf("module %q", modules.Name(key))
+	if reason := w.writable(call.file); reason != "" {
+		return fix{status: report.Skipped, reason: reason, file: call.file}
+	}
 	body := call.block.Body()
 	arg := body.GetAttribute(name)
 	if arg == nil {
