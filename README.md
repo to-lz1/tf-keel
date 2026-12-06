@@ -103,6 +103,17 @@ terraform fmt
 | `actual value is a nested/complex structure` | 実環境値がネスト構造 |
 | `shape mismatch` | .tf はスカラーだが実値はリスト、等 |
 
+## テスト
+
+```sh
+go test ./...
+go test -run TestCases -update .   # testdata/cases の期待値（want/）を現在の結果で再生成
+```
+
+E2E ケースは `testdata/cases/<group>/<name>.txtar` に 1 ファイル 1 ケースで置きます。
+入力の `.tf`・`.terraform/modules/modules.json`・`plan.json` と、期待するレポート（`want/report.md`）・書き換え後のファイル（`want/<path>`）をまとめて記述します。
+形式の詳細は `cases_test.go` を参照。`.git` や symlink が必要なケースのみ `boundary_test.go` に Go で書いています。
+
 ## 構成
 
 ```

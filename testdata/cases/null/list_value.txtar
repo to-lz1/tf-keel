@@ -1,0 +1,51 @@
+list value
+exit: 0
+-- main.tf --
+resource "a" "b" {
+  ids = null
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "ids": null
+        },
+        "after_unknown": {},
+        "before": {
+          "ids": [
+            "x",
+            "y"
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `a.b` | `ids` | `null` → `["x","y"]` | `main.tf` |
+
+-- want/main.tf --
+resource "a" "b" {
+  ids = ["x", "y"]
+}

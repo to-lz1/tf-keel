@@ -1,0 +1,72 @@
+two levels
+exit: 0
+-- main.tf --
+resource "a" "b" {
+  rule {
+    apply {
+      algo = "AES256"
+    }
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "rule": [
+            {
+              "apply": [
+                {
+                  "algo": "AES256"
+                }
+              ]
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "rule": [
+            {
+              "apply": [
+                {
+                  "algo": "aws:kms"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `a.b` | `rule.apply.algo` | `"AES256"` → `"aws:kms"` | `main.tf` |
+
+-- want/main.tf --
+resource "a" "b" {
+  rule {
+    apply {
+      algo = "aws:kms"
+    }
+  }
+}

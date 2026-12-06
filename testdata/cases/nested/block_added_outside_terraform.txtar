@@ -1,0 +1,57 @@
+block added outside Terraform
+exit: 2
+-- main.tf --
+resource "a" "b" {
+  ebs_block_device {
+    volume_size = 8
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "ebs_block_device": [
+            {
+              "volume_size": 8
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "ebs_block_device": [
+            {
+              "volume_size": 8
+            },
+            {
+              "volume_size": 100
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **0**
+- Skipped (manual action required): **1**
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `a.b` | `ebs_block_device` | blocks were added outside Terraform (.tf: 1, actual: 2); adding blocks is not supported | `[{"volume_size":8}]` → `[{"volume_size":8},{"volume_size":100}]` |
+

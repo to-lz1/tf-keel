@@ -1,0 +1,66 @@
+single list block
+exit: 0
+-- main.tf --
+resource "a" "b" {
+  root_block_device {
+    volume_size = 8
+    volume_type = "gp3"
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "root_block_device": [
+            {
+              "iops": 3000,
+              "volume_size": 8,
+              "volume_type": "gp3"
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "root_block_device": [
+            {
+              "iops": 3000,
+              "volume_size": 20,
+              "volume_type": "gp3"
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `a.b` | `root_block_device.volume_size` | `8` → `20` | `main.tf` |
+
+-- want/main.tf --
+resource "a" "b" {
+  root_block_device {
+    volume_size = 20
+    volume_type = "gp3"
+  }
+}

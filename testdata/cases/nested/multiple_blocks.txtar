@@ -1,0 +1,63 @@
+multiple blocks
+exit: 2
+-- main.tf --
+resource "a" "b" {
+  ingress {
+    from_port = 80
+  }
+  ingress {
+    from_port = 443
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "ingress": [
+            {
+              "from_port": 443
+            },
+            {
+              "from_port": 80
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "ingress": [
+            {
+              "from_port": 443
+            },
+            {
+              "from_port": 8080
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **0**
+- Skipped (manual action required): **1**
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `a.b` | `ingress` | 2 blocks in .tf (2 in actual): only a single block can be matched to plan values | `[{"from_port":443},{"from_port":80}]` → `[{"from_port":443},{"from_port":8080}]` |
+

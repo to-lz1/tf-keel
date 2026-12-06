@@ -1,0 +1,87 @@
+for each module, instance being deleted is ignored
+exit: 0
+-- main.tf --
+module "net" {
+  source   = "./modules/network"
+  for_each = toset(["x", "y"])
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "net",
+      "Source": "./modules/network",
+      "Dir": "modules/network"
+    }
+  ]
+}
+-- modules/network/main.tf --
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.net[\"x\"].aws_vpc.main",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "enable_dns_hostnames": true
+        },
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": false
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.net[\"x\"]",
+      "name": "main",
+      "type": "aws_vpc"
+    },
+    {
+      "address": "module.net[\"old\"].aws_vpc.main",
+      "change": {
+        "actions": [
+          "delete"
+        ],
+        "after": null,
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": true
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.net[\"old\"]",
+      "name": "main",
+      "type": "aws_vpc"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `module.net["x"].aws_vpc.main` | `enable_dns_hostnames` | `true` → `false` | `modules/network/main.tf` |
+
+-- want/modules/network/main.tf --
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = false
+}

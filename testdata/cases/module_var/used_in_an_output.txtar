@@ -1,0 +1,77 @@
+used in an output
+exit: 2
+-- main.tf --
+module "network" {
+  source = "./modules/network"
+  dns    = true # keep comments
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "network",
+      "Source": "./modules/network",
+      "Dir": "modules/network"
+    }
+  ]
+}
+-- modules/network/main.tf --
+variable "dns" {
+  type = bool
+
+  validation {
+    condition     = var.dns != null
+    error_message = "required"
+  }
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = var.dns
+}
+output "dns" {
+  value = var.dns
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.network.aws_vpc.main",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "enable_dns_hostnames": true
+        },
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": false
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.network",
+      "name": "main",
+      "type": "aws_vpc"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **0**
+- Skipped (manual action required): **1**
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `module.network.aws_vpc.main` | `enable_dns_hostnames` | var.dns is also used in output "dns" (value) | `true` → `false` |
+

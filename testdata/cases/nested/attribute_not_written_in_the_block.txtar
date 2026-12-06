@@ -1,0 +1,56 @@
+attribute not written in the block
+exit: 2
+-- main.tf --
+resource "a" "b" {
+  root_block_device {
+    volume_size = 8
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "root_block_device": [
+            {
+              "iops": 4000,
+              "volume_size": 8
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "root_block_device": [
+            {
+              "iops": 3000,
+              "volume_size": 8
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **0**
+- Skipped (manual action required): **1**
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `a.b` | `root_block_device.iops` | attribute not explicitly defined in .tf | `4000` → `3000` |
+
