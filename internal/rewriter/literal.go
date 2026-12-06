@@ -26,7 +26,7 @@ func classifyAttr(attr *hclwrite.Attribute) (kind ctyconv.Kind, reason string) {
 
 func classifyExpr(expr hclsyntax.Expression) (ctyconv.Kind, string) {
 	if lit, ok := expr.(*hclsyntax.LiteralValueExpr); ok && lit.Val.IsNull() {
-		return ctyconv.KindNull, "null literal in .tf"
+		return ctyconv.KindNull, ""
 	}
 	if isPrimitiveLiteral(expr) {
 		return ctyconv.KindPrimitive, ""

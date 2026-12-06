@@ -390,7 +390,7 @@ resource "aws_vpc" "main" {
 		},
 		{
 			name: "used in repeated nested blocks", root: call,
-			extra: "resource \"aws_x\" \"y\" {\n  rule {\n    on = var.dns\n  }\n  rule {\n    on = true\n  }\n}\n",
+			extra:    "resource \"aws_x\" \"y\" {\n  rule {\n    on = var.dns\n  }\n  rule {\n    on = true\n  }\n}\n",
 			changes:  []map[string]interface{}{drift("module.network")},
 			wantCode: exitSkipped, wantOut: `var.dns is also used in resource "aws_x" "y" (rule.on)`,
 		},

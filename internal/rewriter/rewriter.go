@@ -249,14 +249,17 @@ func lookupAttr(body *hclwrite.Body, ad plan.AttrDrift) (*hclwrite.Attribute, st
 	if attr == nil {
 		return nil, "attribute not explicitly defined in .tf"
 	}
-	if ad.Before == nil || ad.After == nil {
-		return nil, "null value in plan (before or after)"
+	if ad.Before == nil {
+		// Usually not drift: e.g. attributes the provider does not read back
+		// (null right after import). Removing the attribute is unsafe.
+		return nil, "actual value is null (removed outside Terraform, or not read back by the provider)"
 	}
 	return attr, ""
 }
 
 // checkLiteral reports why attr cannot be overwritten with actual, or ""
-// if its expression is a literal of the same shape.
+// if its expression is a literal of the same shape, or the null literal
+// (which any actual value may replace).
 func checkLiteral(attr *hclwrite.Attribute, actual interface{}) string {
 	tfKind, reason := classifyAttr(attr)
 	if reason != "" {
@@ -266,7 +269,7 @@ func checkLiteral(attr *hclwrite.Attribute, actual interface{}) string {
 	if actualKind == ctyconv.KindComplex {
 		return "actual value is a nested/complex structure"
 	}
-	if tfKind != actualKind {
+	if tfKind != actualKind && tfKind != ctyconv.KindNull {
 		return fmt.Sprintf("shape mismatch (.tf is %s, actual is %s)", tfKind, actualKind)
 	}
 	return ""
