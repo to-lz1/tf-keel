@@ -7,12 +7,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/example/tf-keel/internal/ctyconv"
+	"github.com/example/tf-keel/internal/modules"
 	"github.com/example/tf-keel/internal/plan"
 	"github.com/example/tf-keel/internal/report"
 )
@@ -26,9 +28,17 @@ type File struct {
 	dirty    bool
 }
 
-// Workspace is the set of *.tf files directly under one directory.
+// Workspace is the set of *.tf files of the root module directory and of
+// every local module directory listed in modules.json.
 type Workspace struct {
+	Root  string
 	Files []*File
+
+	byDir      map[string][]*File
+	manifest   *modules.Manifest // nil if modules.json does not exist
+	instances  []plan.Instance
+	incomplete bool
+	warnings   []string
 }
 
 type blockRef struct {
@@ -36,44 +46,97 @@ type blockRef struct {
 	block *hclwrite.Block
 }
 
-// Load parses every *.tf file directly under dir (no recursion).
-// A syntax error in any file aborts, since rewriting a directory we
-// cannot fully understand is unsafe.
+// Load parses every *.tf file directly under dir (no recursion), plus those
+// of local modules recorded in .terraform/modules/modules.json if present.
+// A syntax error in any file aborts, since rewriting a directory we cannot
+// fully understand is unsafe.
 func Load(dir string) (*Workspace, error) {
+	ws := &Workspace{Root: filepath.Clean(dir), byDir: map[string][]*File{}}
+	if err := ws.loadDir(ws.Root); err != nil {
+		return nil, err
+	}
+	m, err := modules.Load(ws.Root)
+	if err != nil {
+		return nil, err
+	}
+	ws.manifest = m
+	if m != nil {
+		for _, key := range m.Keys() {
+			if !m.IsLocal(key) {
+				continue
+			}
+			e, _ := m.Lookup(key)
+			if err := ws.loadDir(e.Dir); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return ws, nil
+}
+
+func (w *Workspace) loadDir(dir string) error {
+	if _, ok := w.byDir[dir]; ok {
+		return nil
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "*.tf"))
 	if err != nil {
-		return nil, fmt.Errorf("scan %s: %w", dir, err)
+		return fmt.Errorf("scan %s: %w", dir, err)
 	}
 	sort.Strings(paths)
 
-	ws := &Workspace{}
+	files := []*File{}
 	for _, p := range paths {
 		info, err := os.Stat(p)
 		if err != nil {
-			return nil, fmt.Errorf("stat %s: %w", p, err)
+			return fmt.Errorf("stat %s: %w", p, err)
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
 		src, err := os.ReadFile(p)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", p, err)
+			return fmt.Errorf("read %s: %w", p, err)
 		}
 		f, diags := hclwrite.ParseConfig(src, p, hcl.InitialPos)
 		if diags.HasErrors() {
-			return nil, fmt.Errorf("parse %s: %s", p, diags.Error())
+			return fmt.Errorf("parse %s: %s", p, diags.Error())
 		}
-		ws.Files = append(ws.Files, &File{Path: p, Mode: info.Mode().Perm(), Original: src, AST: f})
+		files = append(files, &File{Path: p, Mode: info.Mode().Perm(), Original: src, AST: f})
 	}
-	return ws, nil
+	w.byDir[dir] = files
+	w.Files = append(w.Files, files...)
+	return nil
+}
+
+// RootFiles returns the .tf files of the root module directory.
+func (w *Workspace) RootFiles() []*File {
+	return w.byDir[w.Root]
+}
+
+// Warnings returns notices collected by Apply that do not belong to a
+// single drift, e.g. a missing modules.json.
+func (w *Workspace) Warnings() []string {
+	return w.warnings
 }
 
 // Apply rewrites the in-memory ASTs for every drift it can safely fix and
 // returns one Result per drifted attribute.
-func (w *Workspace) Apply(drifts []plan.ResourceDrift) []report.Result {
+func (w *Workspace) Apply(p *plan.Plan) []report.Result {
+	w.instances = p.Instances()
+	w.incomplete = p.Incomplete()
+
 	var results []report.Result
-	for _, rd := range drifts {
+	moduleSkipped := false
+	for _, rd := range p.Drifts() {
+		if rd.ModuleKey != "" && w.manifest == nil {
+			moduleSkipped = true
+		}
 		results = append(results, w.applyResource(rd)...)
+	}
+	if moduleSkipped {
+		w.warnings = append(w.warnings, fmt.Sprintf(
+			"`%s` not found, so resources inside modules were skipped. Run `terraform init` before tf-keel.",
+			filepath.ToSlash(modules.Path(w.Root))))
 	}
 	return results
 }
@@ -87,22 +150,25 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 		return out
 	}
 
-	if rd.ModuleAddress != "" {
-		return skipAll("resource inside module (" + rd.ModuleAddress + ")")
-	}
 	if rd.HasIndex {
 		return skipAll("count/for_each resource")
 	}
-
-	refs := w.findResource(rd.Type, rd.Name)
-	switch len(refs) {
-	case 0:
-		return skipAll("resource block not found in -dir")
-	case 1:
-	default:
-		return skipAll(fmt.Sprintf("resource block defined in %d places (override file?)", len(refs)))
+	dir := w.Root
+	if rd.ModuleKey != "" {
+		if w.manifest == nil {
+			return skipAll("resource inside module (" + rd.ModuleAddress + "): modules.json not found")
+		}
+		d, err := w.moduleDir(rd.ModuleKey)
+		if err != nil {
+			return skipAll(err.Error())
+		}
+		dir = d
 	}
-	ref := refs[0]
+
+	ref, reason := w.uniqueBlock(dir, "resource", rd.Type, rd.Name)
+	if reason != "" {
+		return skipAll(reason)
+	}
 	body := ref.block.Body()
 	if body.GetAttribute("for_each") != nil {
 		return skipAll("for_each resource")
@@ -113,7 +179,13 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 
 	out := make([]report.Result, 0, len(rd.Attrs))
 	for _, ad := range rd.Attrs {
-		status, reason := applyAttr(body, ad)
+		var status report.Status
+		var reason string
+		if rd.ModuleKey == "" {
+			status, reason = applyAttr(body, ad)
+		} else {
+			status, reason = w.applyModuleAttr(dir, rd, body, ad)
+		}
 		if status == report.Fixed {
 			ref.file.dirty = true
 		}
@@ -125,37 +197,58 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 // applyAttr rewrites a single attribute to its "before" (actual) value if
 // every safety condition holds.
 func applyAttr(body *hclwrite.Body, ad plan.AttrDrift) (report.Status, string) {
-	if ad.Sensitive {
-		return report.Skipped, "sensitive attribute"
+	attr, reason := lookupAttr(body, ad)
+	if reason == "" {
+		reason = checkLiteral(attr, ad.Before)
 	}
-	if hasNestedBlock(body, ad.Name) {
-		return report.Skipped, "nested block"
-	}
-	attr := body.GetAttribute(ad.Name)
-	if attr == nil {
-		return report.Skipped, "attribute not explicitly defined in .tf"
-	}
-	if ad.Before == nil || ad.After == nil {
-		return report.Skipped, "null value in plan (before or after)"
-	}
-
-	tfKind, reason := classifyAttr(attr)
 	if reason != "" {
 		return report.Skipped, reason
 	}
-	actualKind := ctyconv.KindOf(ad.Before)
+	return setValue(body, ad.Name, ad.Before)
+}
+
+// lookupAttr returns the attribute for a drift after the checks that do
+// not depend on its expression.
+func lookupAttr(body *hclwrite.Body, ad plan.AttrDrift) (*hclwrite.Attribute, string) {
+	if ad.Sensitive {
+		return nil, "sensitive attribute"
+	}
+	if hasNestedBlock(body, ad.Name) {
+		return nil, "nested block"
+	}
+	attr := body.GetAttribute(ad.Name)
+	if attr == nil {
+		return nil, "attribute not explicitly defined in .tf"
+	}
+	if ad.Before == nil || ad.After == nil {
+		return nil, "null value in plan (before or after)"
+	}
+	return attr, ""
+}
+
+// checkLiteral reports why attr cannot be overwritten with actual, or ""
+// if its expression is a literal of the same shape.
+func checkLiteral(attr *hclwrite.Attribute, actual interface{}) string {
+	tfKind, reason := classifyAttr(attr)
+	if reason != "" {
+		return reason
+	}
+	actualKind := ctyconv.KindOf(actual)
 	if actualKind == ctyconv.KindComplex {
-		return report.Skipped, "actual value is a nested/complex structure"
+		return "actual value is a nested/complex structure"
 	}
 	if tfKind != actualKind {
-		return report.Skipped, fmt.Sprintf("shape mismatch (.tf is %s, actual is %s)", tfKind, actualKind)
+		return fmt.Sprintf("shape mismatch (.tf is %s, actual is %s)", tfKind, actualKind)
 	}
+	return ""
+}
 
-	val, err := ctyconv.FromJSON(ad.Before)
+func setValue(body *hclwrite.Body, name string, actual interface{}) (report.Status, string) {
+	val, err := ctyconv.FromJSON(actual)
 	if err != nil {
 		return report.Skipped, "value conversion failed: " + err.Error()
 	}
-	body.SetAttributeValue(ad.Name, val)
+	body.SetAttributeValue(name, val)
 	return report.Fixed, ""
 }
 
@@ -171,12 +264,28 @@ func hasNestedBlock(body *hclwrite.Body, name string) bool {
 	return false
 }
 
-func (w *Workspace) findResource(typ, name string) []blockRef {
+// uniqueBlock finds the single block with the given type and labels in dir.
+func (w *Workspace) uniqueBlock(dir, typ string, labels ...string) (blockRef, string) {
+	refs := w.findBlocks(dir, typ, labels...)
+	switch len(refs) {
+	case 0:
+		where := "-dir"
+		if dir != w.Root {
+			where = filepath.ToSlash(dir)
+		}
+		return blockRef{}, fmt.Sprintf("%s block not found in %s", typ, where)
+	case 1:
+		return refs[0], ""
+	default:
+		return blockRef{}, fmt.Sprintf("%s block defined in %d places (override file?)", typ, len(refs))
+	}
+}
+
+func (w *Workspace) findBlocks(dir, typ string, labels ...string) []blockRef {
 	var refs []blockRef
-	for _, f := range w.Files {
+	for _, f := range w.byDir[dir] {
 		for _, b := range f.AST.Body().Blocks() {
-			labels := b.Labels()
-			if b.Type() == "resource" && len(labels) == 2 && labels[0] == typ && labels[1] == name {
+			if b.Type() == typ && slices.Equal(b.Labels(), labels) {
 				refs = append(refs, blockRef{file: f, block: b})
 			}
 		}

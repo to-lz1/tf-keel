@@ -17,10 +17,8 @@ import (
 // hclwrite keeps only tokens, so the tokens are re-parsed with hclsyntax
 // to get an AST that can be inspected.
 func classifyAttr(attr *hclwrite.Attribute) (kind ctyconv.Kind, reason string) {
-	// A heredoc's closing marker must be followed by a newline to parse.
-	src := append(attr.Expr().BuildTokens(nil).Bytes(), '\n')
-	expr, diags := hclsyntax.ParseExpression(src, "", hcl.InitialPos)
-	if diags.HasErrors() {
+	expr, ok := parseAttrExpr(attr)
+	if !ok {
 		return ctyconv.KindComplex, "unparseable expression"
 	}
 	return classifyExpr(expr)
