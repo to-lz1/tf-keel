@@ -172,7 +172,7 @@ func (w *Workspace) Apply(p *plan.Plan) []report.Result {
 	applyEdits(ds)
 	results := make([]report.Result, len(ds))
 	for i, d := range ds {
-		results[i] = d.result()
+		results[i] = d.result(w)
 	}
 	return results
 }
@@ -302,7 +302,7 @@ func (w *Workspace) uniqueBlock(dir, typ string, labels ...string) (blockRef, *r
 	case 0:
 		where := "-dir"
 		if dir != w.Root {
-			where = filepath.ToSlash(dir)
+			where = w.displayDir(dir)
 		}
 		return blockRef{}, reason.New(reason.BlockNotFound, "%s block not found in %s", typ, where)
 	case 1:

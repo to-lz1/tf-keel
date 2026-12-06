@@ -112,14 +112,14 @@ func applyEdits(ds []decision) {
 	}
 }
 
-func (d decision) result() report.Result {
+func (d decision) result(w *Workspace) report.Result {
 	status := report.Skipped
 	if d.edit != nil {
 		status = report.Fixed
 	}
 	path := ""
 	if d.file != nil {
-		path = d.file.Path
+		path = w.DisplayPath(d.file.Path)
 	}
 	r := newResult(d.rd, d.ad, path, status, d.reason)
 	r.Via = d.via

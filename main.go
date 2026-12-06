@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/example/tf-keel/internal/diff"
 	"github.com/example/tf-keel/internal/plan"
@@ -84,7 +83,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	report.Render(stdout, results, ws.Warnings(), *dryRun)
 	if *dryRun {
-		printDiffs(stdout, ws, *dir)
+		printDiffs(stdout, ws)
 	}
 
 	if report.HasSkipped(results) {
@@ -93,7 +92,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func printDiffs(w io.Writer, ws *rewriter.Workspace, dir string) {
+func printDiffs(w io.Writer, ws *rewriter.Workspace) {
 	changed := ws.Changed()
 	if len(changed) == 0 {
 		return
@@ -101,12 +100,8 @@ func printDiffs(w io.Writer, ws *rewriter.Workspace, dir string) {
 	fmt.Fprintln(w, "### Planned changes")
 	fmt.Fprintln(w)
 	for _, f := range changed {
-		name, err := filepath.Rel(dir, f.Path)
-		if err != nil {
-			name = f.Path
-		}
 		fmt.Fprintln(w, "```diff")
-		fmt.Fprint(w, diff.Unified(filepath.ToSlash(name), string(f.Original), string(f.AST.Bytes()), 3))
+		fmt.Fprint(w, diff.Unified(ws.DisplayPath(f.Path), string(f.Original), string(f.AST.Bytes()), 3))
 		fmt.Fprintln(w, "```")
 		fmt.Fprintln(w)
 	}

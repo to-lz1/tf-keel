@@ -18,7 +18,7 @@ func TestModuleWriteBoundary(t *testing.T) {
 		wantCode int
 		wantOut  string
 	}{
-		{name: "outside -dir, inside the repository", gitDirs: []string{"."}, wantCode: exitOK, wantOut: "+++ b/../../modules/network/main.tf"},
+		{name: "outside -dir, inside the repository", gitDirs: []string{"."}, wantCode: exitOK, wantOut: "+++ b/modules/network/main.tf"},
 		{name: "outside the repository", gitDirs: []string{"stacks/prod"}, wantCode: exitSkipped, wantOut: "outside the git repository of -dir"},
 		{name: "inside a submodule", gitDirs: []string{"."}, gitFile: "modules/.git", wantCode: exitSkipped, wantOut: "outside the git repository of -dir"},
 		{name: "no repository", wantCode: exitSkipped, wantOut: "outside -dir and -dir is not in a git repository"},

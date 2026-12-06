@@ -33,7 +33,7 @@ func newWriteBoundary(dir string) (writeBoundary, error) {
 
 // writable reports why f must not be rewritten, or nil.
 func (w *Workspace) writable(f *File) *reason.Reason {
-	path := filepath.ToSlash(f.Path)
+	path := w.DisplayPath(f.Path)
 	if f.symlink {
 		return reason.New(reason.Symlink, "file is a symlink (%s)", path)
 	}
@@ -57,6 +57,42 @@ func (w *Workspace) writable(f *File) *reason.Reason {
 		return reason.New(reason.OutsideRepository, "outside the git repository of -dir (%s)", path)
 	}
 	return nil
+}
+
+// DisplayPath renders a file path for the report and diffs: relative to
+// the git repository of -dir (as in the PR), or to -dir when there is no
+// repository, regardless of how -dir was given. Paths outside that base
+// are shown as given.
+func (w *Workspace) DisplayPath(path string) string {
+	dir, err := realPath(filepath.Dir(path))
+	if err != nil {
+		return filepath.ToSlash(path)
+	}
+	return w.displayReal(filepath.Join(dir, filepath.Base(path)), path)
+}
+
+// displayDir is DisplayPath for a directory.
+func (w *Workspace) displayDir(dir string) string {
+	real, err := realPath(dir)
+	if err != nil {
+		return filepath.ToSlash(dir)
+	}
+	return w.displayReal(real, dir)
+}
+
+func (w *Workspace) displayReal(real, given string) string {
+	base := w.boundary.repo
+	if base == "" {
+		base = w.boundary.root
+	}
+	if base == "" || !within(base, real) {
+		return filepath.ToSlash(given)
+	}
+	rel, err := filepath.Rel(base, real)
+	if err != nil {
+		return filepath.ToSlash(given)
+	}
+	return filepath.ToSlash(rel)
 }
 
 func realPath(p string) (string, error) {
