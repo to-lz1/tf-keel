@@ -18,7 +18,7 @@ const (
 // with reason.All. Run with -update to regenerate it.
 func TestReadmeReasonCodes(t *testing.T) {
 	var table strings.Builder
-	table.WriteString("| コード | 内容 |\n|---|---|\n")
+	table.WriteString("| Code | Description |\n|---|---|\n")
 	seen := map[reason.Code]bool{}
 	for _, info := range reason.All {
 		if seen[info.Code] {
