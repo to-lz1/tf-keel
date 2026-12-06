@@ -9,8 +9,11 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
 
 	"github.com/example/tf-keel/internal/ctyconv"
 	"github.com/example/tf-keel/internal/modules"
@@ -108,12 +111,19 @@ func (w *Workspace) applyModuleArg(dir, key, name string, ad plan.AttrDrift, ski
 		return fix{status: report.Skipped, reason: reason, file: call.file}
 	}
 	body := call.block.Body()
-	arg := body.GetAttribute(name)
-	if arg == nil {
-		return skip(fmt.Sprintf("var.%s is not set by %s (variable default)", name, callDesc))
-	}
-	if reason := checkLiteral(arg, ad.Before); reason != "" {
-		return skip(fmt.Sprintf("argument %s of %s: %s", name, callDesc, reason))
+	via := "via var." + name + " of " + callDesc
+	added := addedArg{call.block, name}
+	if arg := body.GetAttribute(name); arg != nil && !w.addedArgs[added] {
+		if reason := checkLiteral(arg, ad.Before); reason != "" {
+			return skip(fmt.Sprintf("argument %s of %s: %s", name, callDesc, reason))
+		}
+	} else {
+		// The variable default is in effect. Pin this call to the actual
+		// value; changing the default would affect every other caller.
+		if reason := w.checkVarType(dir, name, ad.Before); reason != "" {
+			return skip(reason)
+		}
+		via += ", argument added"
 	}
 	sites, reason := w.varSites(dir, name)
 	if reason != "" {
@@ -123,7 +133,49 @@ func (w *Workspace) applyModuleArg(dir, key, name string, ad plan.AttrDrift, ski
 		return skip(reason)
 	}
 	status, reason := setValue(body, name, ad.Before)
-	return fix{status: status, reason: reason, file: call.file, via: "via var." + name + " of " + callDesc}
+	if status == report.Fixed && strings.HasSuffix(via, ", argument added") {
+		w.addedArgs[added] = true // later drifts of the same call reuse it
+	}
+	return fix{status: status, reason: reason, file: call.file, via: via}
+}
+
+// addedArg identifies a module argument tf-keel added in this run.
+type addedArg struct {
+	call *hclwrite.Block
+	name string
+}
+
+// checkVarType reports why actual cannot be passed as var.<name> of the
+// module in dir, or "". Used when adding a module argument, where there is
+// no existing literal to compare shapes with.
+func (w *Workspace) checkVarType(dir, name string, actual interface{}) string {
+	if ctyconv.KindOf(actual) == ctyconv.KindComplex {
+		return "actual value is a nested/complex structure"
+	}
+	v, reason := w.uniqueBlock(dir, "variable", name)
+	if reason != "" {
+		return reason
+	}
+	ty := cty.DynamicPseudoType
+	if attr := v.block.Body().GetAttribute("type"); attr != nil {
+		expr, ok := parseAttrExpr(attr)
+		if !ok {
+			return fmt.Sprintf("cannot parse type of var.%s", name)
+		}
+		t, _, diags := typeexpr.TypeConstraintWithDefaults(expr)
+		if diags.HasErrors() {
+			return fmt.Sprintf("cannot parse type of var.%s", name)
+		}
+		ty = t
+	}
+	val, err := ctyconv.FromJSON(actual)
+	if err != nil {
+		return "value conversion failed: " + err.Error()
+	}
+	if _, err := convert.Convert(val, ty); err != nil {
+		return fmt.Sprintf("actual value does not match type of var.%s (%s)", name, typeexpr.TypeString(ty))
+	}
+	return ""
 }
 
 // varSites returns every use of var.<name> in the module code in dir. Only

@@ -395,11 +395,6 @@ resource "aws_vpc" "main" {
 			wantCode: exitSkipped, wantOut: `var.dns is also used in resource "aws_x" "y" (rule.on)`,
 		},
 		{
-			name: "argument not set", root: "module \"network\" {\n  source = \"./modules/network\"\n}\n",
-			changes:  []map[string]interface{}{drift("module.network")},
-			wantCode: exitSkipped, wantOut: `var.dns is not set by module "network" (variable default)`,
-		},
-		{
 			name: "argument is an expression", root: "module \"network\" {\n  source = \"./modules/network\"\n  dns    = var.root_dns\n}\n",
 			changes:  []map[string]interface{}{drift("module.network")},
 			wantCode: exitSkipped, wantOut: `argument dns of module "network": expression/variable reference (var.root_dns)`,
@@ -456,5 +451,79 @@ resource "aws_vpc" "main" {
 				t.Errorf("module code must not change:\n%s", mod)
 			}
 		})
+	}
+}
+
+func TestModuleArgumentAdded(t *testing.T) {
+	for _, tc := range []struct {
+		name, varBlock string
+		actual         interface{}
+		wantCode       int
+		wantOut        string
+		wantInTF       string
+	}{
+		{
+			name: "default in effect", varBlock: "variable \"evict\" {\n  type    = number\n  default = 5\n}\n",
+			actual: 10, wantCode: exitOK, wantOut: `via var.evict of module "m", argument added`, wantInTF: "evict  = 10",
+		},
+		{
+			name: "untyped variable", varBlock: "variable \"evict\" {\n  default = 5\n}\n",
+			actual: 10, wantCode: exitOK, wantInTF: "evict  = 10",
+		},
+		{
+			name: "converts like Terraform", varBlock: "variable \"evict\" {\n  type    = string\n  default = \"5\"\n}\n",
+			actual: 10, wantCode: exitOK, wantInTF: "evict  = 10",
+		},
+		{
+			name: "type mismatch", varBlock: "variable \"evict\" {\n  type    = list(string)\n  default = []\n}\n",
+			actual: 10, wantCode: exitSkipped, wantOut: "actual value does not match type of var.evict (list(string))",
+		},
+		{
+			name: "complex value", varBlock: "variable \"evict\" {\n  default = null\n}\n",
+			actual: []interface{}{kv{"a": 1}}, wantCode: exitSkipped, wantOut: "actual value is a nested/complex structure",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTree(t, dir, map[string]string{
+				"main.tf":                         "module \"m\" {\n  source = \"./modules/m\"\n}\n",
+				"modules/m/main.tf":               tc.varBlock + "\nresource \"a\" \"b\" {\n  evict = var.evict\n}\n",
+				".terraform/modules/modules.json": manifest("m", "./modules/m", "modules/m"),
+			})
+			planPath := writePlan(t, t.TempDir(), true, rc("module.m", "a", "b", "update", kv{"evict": tc.actual}, kv{"evict": 5}))
+
+			code, out := runIn(t, "-plan", planPath, "-dir", dir)
+			if code != tc.wantCode || !strings.Contains(out, tc.wantOut) {
+				t.Fatalf("exit = %d (want %d), output missing %q:\n%s", code, tc.wantCode, tc.wantOut, out)
+			}
+			got := readFile(t, filepath.Join(dir, "main.tf"))
+			if tc.wantInTF != "" && !strings.Contains(got, tc.wantInTF) {
+				t.Errorf("main.tf missing %q:\n%s", tc.wantInTF, got)
+			}
+			if tc.wantCode != exitOK && strings.Contains(got, "evict") {
+				t.Errorf("argument must not be added:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestModuleArgumentAddedForCountModule(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"main.tf":                         "module \"m\" {\n  source = \"./modules/m\"\n  count  = 2\n}\n",
+		"modules/m/main.tf":               "variable \"evict\" {\n  type    = number\n  default = 5\n}\n\nresource \"a\" \"b\" {\n  evict = var.evict\n}\n",
+		".terraform/modules/modules.json": manifest("m", "./modules/m", "modules/m"),
+	})
+	drift := func(addr string) map[string]interface{} {
+		return rc(addr, "a", "b", "update", kv{"evict": 10}, kv{"evict": 5})
+	}
+	planPath := writePlan(t, t.TempDir(), true, drift("module.m[0]"), drift("module.m[1]"))
+
+	code, out := runIn(t, "-plan", planPath, "-dir", dir)
+	if code != exitOK || strings.Count(out, `via var.evict of module "m", argument added`) != 2 {
+		t.Fatalf("exit = %d, want both instances reported as argument added:\n%s", code, out)
+	}
+	if got := readFile(t, filepath.Join(dir, "main.tf")); strings.Count(got, "evict") != 1 {
+		t.Errorf("argument must be added once:\n%s", got)
 	}
 }

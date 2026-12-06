@@ -42,6 +42,7 @@ type Workspace struct {
 	instances  []plan.Instance
 	incomplete bool
 	warnings   []string
+	addedArgs  map[addedArg]bool
 }
 
 type blockRef struct {
@@ -54,7 +55,7 @@ type blockRef struct {
 // A syntax error in any file aborts, since rewriting a directory we cannot
 // fully understand is unsafe.
 func Load(dir string) (*Workspace, error) {
-	ws := &Workspace{Root: filepath.Clean(dir), byDir: map[string][]*File{}}
+	ws := &Workspace{Root: filepath.Clean(dir), byDir: map[string][]*File{}, addedArgs: map[addedArg]bool{}}
 	if err := ws.loadDir(ws.Root); err != nil {
 		return nil, err
 	}

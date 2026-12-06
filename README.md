@@ -63,6 +63,8 @@ terraform fmt
 
 - **モジュール内のリテラル**: モジュールのコードを直接書き換える。
 - **`attr = var.x`**: 呼び出し元 `module` ブロックの引数 `x = <リテラル>` を書き換える（1 段のみ）。
+  引数が未指定（variable の `default` が効いている）場合は、その呼び出しにだけ引数を追加する（レポートに `argument added` と表示）。
+  `default` 自体は他の呼び出し元にも影響するため書き換えない。
 
 モジュールのコードや `module` ブロックは複数インスタンス（`count`/`for_each`、同じ source を指す別の module ブロック）で共有され得るため、
 書き換えの影響を受ける **全インスタンスの実値（`before`）が書き込む値と一致する場合のみ** 修正します。
@@ -77,7 +79,7 @@ terraform fmt
 | `non-local module ...` | registry / git 等のモジュール（およびその内部） |
 | `plan is incomplete (-target?) ...` | plan JSON の `complete` が false / `errored` が true |
 | `shared module code: ...` | 影響を受ける他インスタンスの実値が異なる、または作成・置換予定 |
-| `var.x is not set by module "..." (variable default)` | 呼び出し元で引数未指定（`default` は書き換えない） |
+| `actual value does not match type of var.x (...)` | 呼び出し元で引数未指定のため追加しようとしたが、実値が variable の `type` に変換できない |
 | `argument x of module "...": ...` | 呼び出し元の引数がリテラルでない（多段の追跡はしない） |
 | `var.x is also used in ...` | `locals`・`output`・`lifecycle`・複数ある同名ブロック・補間など、上記以外で `var.x` を利用 |
 | `outside the git repository of -dir (...)` | 書き込み先が `-dir` のリポジトリ外（`-dir` が git 管理外なら `outside -dir ...`） |
