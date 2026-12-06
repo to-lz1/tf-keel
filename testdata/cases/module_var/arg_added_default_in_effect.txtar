@@ -1,0 +1,73 @@
+arg added default in effect
+exit: 0
+-- main.tf --
+module "m" {
+  source = "./modules/m"
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "m",
+      "Source": "./modules/m",
+      "Dir": "modules/m"
+    }
+  ]
+}
+-- modules/m/main.tf --
+variable "evict" {
+  type    = number
+  default = 5
+}
+
+resource "a" "b" {
+  evict = var.evict
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.m.a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "evict": 5
+        },
+        "after_unknown": {},
+        "before": {
+          "evict": 10
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.m",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `module.m.a.b` | `evict` | `5` → `10` | `main.tf` (via var.evict of module "m", argument added) |
+
+-- want/main.tf --
+module "m" {
+  source = "./modules/m"
+  evict  = 10
+}

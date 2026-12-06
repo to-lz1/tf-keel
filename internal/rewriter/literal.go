@@ -9,6 +9,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/example/tf-keel/internal/ctyconv"
+	"github.com/example/tf-keel/internal/reason"
 )
 
 // classifyAttr parses an attribute's expression and reports its literal
@@ -16,41 +17,41 @@ import (
 //
 // hclwrite keeps only tokens, so the tokens are re-parsed with hclsyntax
 // to get an AST that can be inspected.
-func classifyAttr(attr *hclwrite.Attribute) (kind ctyconv.Kind, reason string) {
+func classifyAttr(attr *hclwrite.Attribute) (ctyconv.Kind, *reason.Reason) {
 	expr, ok := parseAttrExpr(attr)
 	if !ok {
-		return ctyconv.KindComplex, "unparseable expression"
+		return ctyconv.KindComplex, reason.New(reason.Expression, "unparseable expression")
 	}
 	return classifyExpr(expr)
 }
 
-func classifyExpr(expr hclsyntax.Expression) (ctyconv.Kind, string) {
+func classifyExpr(expr hclsyntax.Expression) (ctyconv.Kind, *reason.Reason) {
 	if lit, ok := expr.(*hclsyntax.LiteralValueExpr); ok && lit.Val.IsNull() {
-		return ctyconv.KindNull, ""
+		return ctyconv.KindNull, nil
 	}
 	if isPrimitiveLiteral(expr) {
-		return ctyconv.KindPrimitive, ""
+		return ctyconv.KindPrimitive, nil
 	}
 	switch e := expr.(type) {
 	case *hclsyntax.TupleConsExpr:
 		for _, el := range e.Exprs {
 			if !isPrimitiveLiteral(el) {
-				return ctyconv.KindComplex, "list contains non-literal element: " + describe(el)
+				return ctyconv.KindComplex, reason.New(reason.CollectionNotLit, "list contains non-literal element: %s", describe(el))
 			}
 		}
-		return ctyconv.KindList, ""
+		return ctyconv.KindList, nil
 	case *hclsyntax.ObjectConsExpr:
 		for _, item := range e.Items {
 			if !isLiteralKey(item.KeyExpr) {
-				return ctyconv.KindComplex, "map contains non-literal key: " + describe(item.KeyExpr)
+				return ctyconv.KindComplex, reason.New(reason.CollectionNotLit, "map contains non-literal key: %s", describe(item.KeyExpr))
 			}
 			if !isPrimitiveLiteral(item.ValueExpr) {
-				return ctyconv.KindComplex, "map contains non-literal value: " + describe(item.ValueExpr)
+				return ctyconv.KindComplex, reason.New(reason.CollectionNotLit, "map contains non-literal value: %s", describe(item.ValueExpr))
 			}
 		}
-		return ctyconv.KindMap, ""
+		return ctyconv.KindMap, nil
 	}
-	return ctyconv.KindComplex, describe(expr)
+	return ctyconv.KindComplex, reason.New(reason.Expression, "%s", describe(expr))
 }
 
 // isPrimitiveLiteral accepts strings without interpolation, numbers

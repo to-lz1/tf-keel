@@ -1,0 +1,119 @@
+nested block in shared module code: instances differ
+args: -dry-run
+exit: 2
+-- main.tf --
+module "a" {
+  source = "./modules/x"
+}
+
+module "b" {
+  source = "./modules/x"
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "a",
+      "Source": "./modules/x",
+      "Dir": "modules/x"
+    },
+    {
+      "Key": "b",
+      "Source": "./modules/x",
+      "Dir": "modules/x"
+    }
+  ]
+}
+-- modules/x/main.tf --
+resource "aws_instance" "i" {
+  root_block_device {
+    volume_size = 8
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.a.aws_instance.i",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "root_block_device": [
+            {
+              "volume_size": 8
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "root_block_device": [
+            {
+              "volume_size": 20
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.a",
+      "name": "i",
+      "type": "aws_instance"
+    },
+    {
+      "address": "module.b.aws_instance.i",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "root_block_device": [
+            {
+              "volume_size": 8
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "root_block_device": [
+            {
+              "volume_size": 30
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.b",
+      "name": "i",
+      "type": "aws_instance"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+> **Dry-run**: no files were modified.
+
+- Fixable: **0**
+- Skipped (manual action required): **2**
+
+### ⚠️ Skipped (2)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `module.a.aws_instance.i` | `root_block_device.volume_size` | shared module code: actual root_block_device.volume_size differs on module.b.aws_instance.i | `8` → `20` |
+| `module.b.aws_instance.i` | `root_block_device.volume_size` | shared module code: actual root_block_device.volume_size differs on module.a.aws_instance.i | `8` → `30` |
+
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `shared_mismatch` | 2 |
+

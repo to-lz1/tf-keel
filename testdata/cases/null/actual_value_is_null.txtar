@@ -1,0 +1,50 @@
+actual value is null
+exit: 2
+-- main.tf --
+resource "a" "b" {
+  force_destroy = false
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "force_destroy": false
+        },
+        "after_unknown": {},
+        "before": {
+          "force_destroy": null
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **0**
+- Skipped (manual action required): **1**
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `a.b` | `force_destroy` | actual value is null (removed outside Terraform, or not read back by the provider) | `false` → `null` |
+
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `actual_null` | 1 |
+

@@ -1,0 +1,70 @@
+stale modules.json
+exit: 2
+-- main.tf --
+module "network" {
+  source = "./modules/other"
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "network",
+      "Source": "./modules/network",
+      "Dir": "modules/network"
+    }
+  ]
+}
+-- modules/network/main.tf --
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.network.aws_vpc.main",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "enable_dns_hostnames": true
+        },
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": false
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.network",
+      "name": "main",
+      "type": "aws_vpc"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **0**
+- Skipped (manual action required): **1**
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `module.network.aws_vpc.main` | `enable_dns_hostnames` | modules.json is out of date for module.network (re-run terraform init) | `true` → `false` |
+
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `module_manifest_stale` | 1 |
+

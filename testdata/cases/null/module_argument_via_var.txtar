@@ -1,0 +1,73 @@
+module argument via var
+exit: 0
+-- main.tf --
+module "m" {
+  source = "./modules/m"
+  desc   = null
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "m",
+      "Source": "./modules/m",
+      "Dir": "modules/m"
+    }
+  ]
+}
+-- modules/m/main.tf --
+variable "desc" {
+  type = string
+}
+
+resource "a" "b" {
+  description = var.desc
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.m.a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "description": null
+        },
+        "after_unknown": {},
+        "before": {
+          "description": "set in console"
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.m",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `module.m.a.b` | `description` | `null` → `"set in console"` | `main.tf` (via var.desc of module "m") |
+
+-- want/main.tf --
+module "m" {
+  source = "./modules/m"
+  desc   = "set in console"
+}

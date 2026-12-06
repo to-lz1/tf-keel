@@ -1,0 +1,116 @@
+nested block in shared module code: instances agree
+exit: 0
+-- main.tf --
+module "a" {
+  source = "./modules/x"
+}
+
+module "b" {
+  source = "./modules/x"
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "a",
+      "Source": "./modules/x",
+      "Dir": "modules/x"
+    },
+    {
+      "Key": "b",
+      "Source": "./modules/x",
+      "Dir": "modules/x"
+    }
+  ]
+}
+-- modules/x/main.tf --
+resource "aws_instance" "i" {
+  root_block_device {
+    volume_size = 8
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.a.aws_instance.i",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "root_block_device": [
+            {
+              "volume_size": 8
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "root_block_device": [
+            {
+              "volume_size": 20
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.a",
+      "name": "i",
+      "type": "aws_instance"
+    },
+    {
+      "address": "module.b.aws_instance.i",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "root_block_device": [
+            {
+              "volume_size": 8
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "root_block_device": [
+            {
+              "volume_size": 20
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.b",
+      "name": "i",
+      "type": "aws_instance"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **2**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (2)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `module.a.aws_instance.i` | `root_block_device.volume_size` | `8` → `20` | `modules/x/main.tf` |
+| `module.b.aws_instance.i` | `root_block_device.volume_size` | `8` → `20` | `modules/x/main.tf` |
+
+-- want/modules/x/main.tf --
+resource "aws_instance" "i" {
+  root_block_device {
+    volume_size = 20
+  }
+}

@@ -1,0 +1,56 @@
+single object block (nesting mode single)
+exit: 0
+-- main.tf --
+resource "a" "b" {
+  versioning {
+    enabled = false
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "versioning": {
+            "enabled": false
+          }
+        },
+        "after_unknown": {},
+        "before": {
+          "versioning": {
+            "enabled": true
+          }
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `a.b` | `versioning.enabled` | `false` → `true` | `main.tf` |
+
+-- want/main.tf --
+resource "a" "b" {
+  versioning {
+    enabled = true
+  }
+}

@@ -1,0 +1,83 @@
+sensitive attribute inside a nested block is skipped and hidden
+exit: 2
+-- main.tf --
+resource "a" "b" {
+  auth {
+    user  = "admin"
+    token = "old-secret"
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "auth": [
+            {
+              "token": "old-secret",
+              "user": "admin"
+            }
+          ]
+        },
+        "after_sensitive": {
+          "auth": [
+            {
+              "token": true
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "auth": [
+            {
+              "token": "rotated-secret",
+              "user": "root"
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **1**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `a.b` | `auth.user` | `"admin"` → `"root"` | `main.tf` |
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `a.b` | `auth.token` | sensitive attribute | `(sensitive)` → `(sensitive)` |
+
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `sensitive` | 1 |
+
+-- want/main.tf --
+resource "a" "b" {
+  auth {
+    user  = "root"
+    token = "old-secret"
+  }
+}

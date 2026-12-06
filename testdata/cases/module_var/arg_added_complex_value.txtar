@@ -1,0 +1,77 @@
+arg added complex value
+exit: 2
+-- main.tf --
+module "m" {
+  source = "./modules/m"
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "m",
+      "Source": "./modules/m",
+      "Dir": "modules/m"
+    }
+  ]
+}
+-- modules/m/main.tf --
+variable "evict" {
+  default = null
+}
+
+resource "a" "b" {
+  evict = var.evict
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.m.a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "evict": 5
+        },
+        "after_unknown": {},
+        "before": {
+          "evict": [
+            {
+              "a": 1
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.m",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **0**
+- Skipped (manual action required): **1**
+
+### ⚠️ Skipped (1)
+
+| Resource | Attribute | Reason | Code (after) → Actual (before) |
+|---|---|---|---|
+| `module.m.a.b` | `evict` | actual value is a nested/complex structure | `5` → `[{"a":1}]` |
+
+#### Skipped by reason
+
+| Reason code | Count |
+|---|---|
+| `actual_complex` | 1 |
+

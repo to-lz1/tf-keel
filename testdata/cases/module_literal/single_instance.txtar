@@ -1,0 +1,69 @@
+single instance
+exit: 0
+-- main.tf --
+module "network" {
+  source = "./modules/network"
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "network",
+      "Source": "./modules/network",
+      "Dir": "modules/network"
+    }
+  ]
+}
+-- modules/network/main.tf --
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.network.aws_vpc.main",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "enable_dns_hostnames": true
+        },
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": false
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.network",
+      "name": "main",
+      "type": "aws_vpc"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `module.network.aws_vpc.main` | `enable_dns_hostnames` | `true` → `false` | `modules/network/main.tf` |
+
+-- want/modules/network/main.tf --
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = false
+}

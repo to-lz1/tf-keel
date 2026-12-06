@@ -1,0 +1,111 @@
+used in a single nested block, all agree
+exit: 0
+-- main.tf --
+module "network" {
+  source = "./modules/network"
+  dns    = true # keep comments
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "network",
+      "Source": "./modules/network",
+      "Dir": "modules/network"
+    }
+  ]
+}
+-- modules/network/main.tf --
+variable "dns" {
+  type = bool
+
+  validation {
+    condition     = var.dns != null
+    error_message = "required"
+  }
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = var.dns
+}
+resource "aws_instance" "i" {
+  metadata_options {
+    http_endpoint = var.dns
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.network.aws_vpc.main",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "enable_dns_hostnames": true
+        },
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": false
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.network",
+      "name": "main",
+      "type": "aws_vpc"
+    },
+    {
+      "address": "module.network.aws_instance.i",
+      "change": {
+        "actions": [
+          "no-op"
+        ],
+        "after": {
+          "metadata_options": [
+            {
+              "http_endpoint": false
+            }
+          ]
+        },
+        "after_unknown": {},
+        "before": {
+          "metadata_options": [
+            {
+              "http_endpoint": false
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.network",
+      "name": "i",
+      "type": "aws_instance"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `module.network.aws_vpc.main` | `enable_dns_hostnames` | `true` → `false` | `main.tf` (via var.dns of module "network") |
+
+-- want/main.tf --
+module "network" {
+  source = "./modules/network"
+  dns    = false # keep comments
+}

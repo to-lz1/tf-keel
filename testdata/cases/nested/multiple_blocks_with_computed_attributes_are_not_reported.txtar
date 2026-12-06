@@ -1,0 +1,66 @@
+multiple blocks with computed attributes are not reported
+exit: 0
+-- main.tf --
+resource "a" "b" {
+  ingress {
+    from_port = 80
+  }
+  ingress {
+    from_port = 443
+  }
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "ingress": [
+            {
+              "from_port": 80
+            },
+            {
+              "from_port": 443
+            }
+          ]
+        },
+        "after_unknown": {
+          "ingress": [
+            {
+              "id": true
+            },
+            {
+              "id": true
+            }
+          ]
+        },
+        "before": {
+          "ingress": [
+            {
+              "from_port": 80,
+              "id": "a"
+            },
+            {
+              "from_port": 443,
+              "id": "b"
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+No drift detected in `update` resource changes. :tada:

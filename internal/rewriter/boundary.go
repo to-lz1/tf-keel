@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/example/tf-keel/internal/reason"
 )
 
 // writeBoundary limits where tf-keel may write. Module code can live
@@ -29,31 +31,32 @@ func newWriteBoundary(dir string) (writeBoundary, error) {
 	return writeBoundary{repo: repo, root: root}, nil
 }
 
-// writable reports why f must not be rewritten, or "".
-func (w *Workspace) writable(f *File) string {
+// writable reports why f must not be rewritten, or nil.
+func (w *Workspace) writable(f *File) *reason.Reason {
+	path := filepath.ToSlash(f.Path)
 	if f.symlink {
-		return "file is a symlink (" + filepath.ToSlash(f.Path) + ")"
+		return reason.New(reason.Symlink, "file is a symlink (%s)", path)
 	}
 	dir, err := realPath(filepath.Dir(f.Path))
 	if err != nil {
-		return "cannot resolve " + filepath.ToSlash(f.Path) + ": " + err.Error()
+		return reason.New(reason.PathUnresolvable, "cannot resolve %s: %s", path, err)
 	}
 	b := w.boundary
 	if b.repo == "" {
 		if !within(b.root, dir) {
-			return "outside -dir and -dir is not in a git repository (" + filepath.ToSlash(f.Path) + ")"
+			return reason.New(reason.OutsideRepository, "outside -dir and -dir is not in a git repository (%s)", path)
 		}
-		return ""
+		return nil
 	}
 	// The nearest work tree must be ours: this also rejects git submodules.
 	repo, err := findRepo(dir)
 	if err != nil {
-		return "cannot resolve " + filepath.ToSlash(f.Path) + ": " + err.Error()
+		return reason.New(reason.PathUnresolvable, "cannot resolve %s: %s", path, err)
 	}
 	if repo != b.repo {
-		return "outside the git repository of -dir (" + filepath.ToSlash(f.Path) + ")"
+		return reason.New(reason.OutsideRepository, "outside the git repository of -dir (%s)", path)
 	}
-	return ""
+	return nil
 }
 
 func realPath(p string) (string, error) {

@@ -1,0 +1,48 @@
+root attribute
+exit: 0
+-- main.tf --
+resource "a" "b" {
+  description = null # keep
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "description": null
+        },
+        "after_unknown": {},
+        "before": {
+          "description": "set in console"
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `a.b` | `description` | `null` → `"set in console"` | `main.tf` |
+
+-- want/main.tf --
+resource "a" "b" {
+  description = "set in console" # keep
+}

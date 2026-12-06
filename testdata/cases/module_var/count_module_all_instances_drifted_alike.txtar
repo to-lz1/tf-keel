@@ -1,0 +1,101 @@
+count module, all instances drifted alike
+exit: 0
+-- main.tf --
+module "network" {
+  source = "./modules/network"
+  count  = 2
+  dns    = true
+}
+-- .terraform/modules/modules.json --
+{
+  "Modules": [
+    {
+      "Key": "",
+      "Source": "",
+      "Dir": "."
+    },
+    {
+      "Key": "network",
+      "Source": "./modules/network",
+      "Dir": "modules/network"
+    }
+  ]
+}
+-- modules/network/main.tf --
+variable "dns" {
+  type = bool
+
+  validation {
+    condition     = var.dns != null
+    error_message = "required"
+  }
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = var.dns
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "module.network[0].aws_vpc.main",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "enable_dns_hostnames": true
+        },
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": false
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.network[0]",
+      "name": "main",
+      "type": "aws_vpc"
+    },
+    {
+      "address": "module.network[1].aws_vpc.main",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "enable_dns_hostnames": true
+        },
+        "after_unknown": {},
+        "before": {
+          "enable_dns_hostnames": false
+        }
+      },
+      "mode": "managed",
+      "module_address": "module.network[1]",
+      "name": "main",
+      "type": "aws_vpc"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **2**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (2)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `module.network[0].aws_vpc.main` | `enable_dns_hostnames` | `true` → `false` | `main.tf` (via var.dns of module "network") |
+| `module.network[1].aws_vpc.main` | `enable_dns_hostnames` | `true` → `false` | `main.tf` (via var.dns of module "network") |
+
+-- want/main.tf --
+module "network" {
+  source = "./modules/network"
+  count  = 2
+  dns    = false
+}

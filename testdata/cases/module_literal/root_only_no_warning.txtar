@@ -1,0 +1,48 @@
+modules.json missing: no warning when no drift is inside a module
+exit: 0
+-- main.tf --
+resource "a" "b" {
+  x = 1
+}
+-- plan.json --
+{
+  "complete": true,
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "a.b",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "x": 1
+        },
+        "after_unknown": {},
+        "before": {
+          "x": 2
+        }
+      },
+      "mode": "managed",
+      "module_address": "",
+      "name": "b",
+      "type": "a"
+    }
+  ]
+}
+-- want/report.md --
+## tf-keel Drift Report
+
+- Fixed: **1**
+- Skipped (manual action required): **0**
+
+### ✅ Fixed (1)
+
+| Resource | Attribute | Code (after) → Actual (before) | File |
+|---|---|---|---|
+| `a.b` | `x` | `1` → `2` | `main.tf` |
+
+-- want/main.tf --
+resource "a" "b" {
+  x = 2
+}
