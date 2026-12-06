@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -64,11 +66,10 @@ type fix struct {
 // applyModuleAttr fixes a drifted attribute of a resource defined in a
 // local module. The module code may be shared by several module instances,
 // so it is only rewritten if every affected instance agrees on the value.
-func (w *Workspace) applyModuleAttr(dir string, rd plan.ResourceDrift, ref blockRef, ad plan.AttrDrift) fix {
+func (w *Workspace) applyModuleAttr(dir string, rd plan.ResourceDrift, file *File, body *hclwrite.Body, ad plan.AttrDrift) fix {
 	skip := func(reason string) fix {
-		return fix{status: report.Skipped, reason: reason, file: ref.file}
+		return fix{status: report.Skipped, reason: reason, file: file}
 	}
-	body := ref.block.Body()
 	attr, reason := lookupAttr(body, ad)
 	if reason != "" {
 		return skip(reason)
@@ -79,14 +80,14 @@ func (w *Workspace) applyModuleAttr(dir string, rd plan.ResourceDrift, ref block
 	if reason := checkLiteral(attr, ad.Before); reason != "" {
 		return skip(reason)
 	}
-	if reason := w.writable(ref.file); reason != "" {
+	if reason := w.writable(file); reason != "" {
 		return skip(reason)
 	}
-	if reason := w.checkShared(w.callsDir(dir), []site{{rd.Type, rd.Name, ad.Name}}, ad.Before); reason != "" {
+	if reason := w.checkShared(w.callsDir(dir), []site{{rd.Type, rd.Name, ad.Path}}, ad.Before); reason != "" {
 		return skip(reason)
 	}
 	status, reason := setValue(body, ad.Name, ad.Before)
-	return fix{status: status, reason: reason, file: ref.file}
+	return fix{status: status, reason: reason, file: file}
 }
 
 // applyModuleArg fixes drift on an attribute set to exactly var.<name> by
@@ -126,9 +127,10 @@ func (w *Workspace) applyModuleArg(dir, key, name string, ad plan.AttrDrift, ski
 }
 
 // varSites returns every use of var.<name> in the module code in dir. Only
-// whole-expression uses as top-level attributes of resources without
-// count/for_each are allowed; any other use (locals, outputs, nested
-// blocks, interpolation, ...) makes the effect unverifiable.
+// whole-expression uses as plain attributes of resources without
+// count/for_each (directly in the resource body or inside single nested
+// blocks) are allowed; any other use (locals, outputs, lifecycle,
+// interpolation, ...) makes the effect unverifiable.
 func (w *Workspace) varSites(dir, name string) ([]site, string) {
 	var sites []site
 	for _, f := range w.byDir[dir] {
@@ -142,30 +144,59 @@ func (w *Workspace) varSites(dir, name string) ([]site, string) {
 			}
 			isResource := b.Type == "resource" && len(b.Labels) == 2 &&
 				b.Body.Attributes["count"] == nil && b.Body.Attributes["for_each"] == nil
-			attrs := make([]string, 0, len(b.Body.Attributes))
-			for n := range b.Body.Attributes {
-				attrs = append(attrs, n)
+			paths, where := varUses(b.Body, name, nil, isResource)
+			if where != "" {
+				return nil, fmt.Sprintf("var.%s is also used in %s (%s)", name, blockDesc(b), where)
 			}
-			sort.Strings(attrs)
-			for _, n := range attrs {
-				expr := b.Body.Attributes[n].Expr
-				if !refersTo(expr, name) {
-					continue
-				}
-				if isResource && isVarRef(expr, name) {
-					sites = append(sites, site{b.Labels[0], b.Labels[1], n})
-					continue
-				}
-				return nil, fmt.Sprintf("var.%s is also used in %s (%s)", name, blockDesc(b), n)
-			}
-			for _, nb := range b.Body.Blocks {
-				if bodyRefersTo(nb.Body, name) {
-					return nil, fmt.Sprintf("var.%s is also used in %s (%s block)", name, blockDesc(b), nb.Type)
-				}
+			for _, p := range paths {
+				sites = append(sites, site{b.Labels[0], b.Labels[1], p})
 			}
 		}
 	}
 	return sites, ""
+}
+
+// resourceMetaBlocks are nested blocks of a resource that do not appear in
+// the plan's resource values.
+var resourceMetaBlocks = map[string]bool{"lifecycle": true, "provisioner": true, "connection": true, "dynamic": true}
+
+// varUses returns the attribute paths in body that are exactly var.<name>.
+// mappable tells whether body's attributes appear in the plan values at
+// path. If var.<name> is used anywhere else, where describes the first such
+// use.
+func varUses(body *hclsyntax.Body, name string, path []string, mappable bool) (paths [][]string, where string) {
+	attrs := make([]string, 0, len(body.Attributes))
+	for n := range body.Attributes {
+		attrs = append(attrs, n)
+	}
+	sort.Strings(attrs)
+	for _, n := range attrs {
+		expr := body.Attributes[n].Expr
+		if !refersTo(expr, name) {
+			continue
+		}
+		p := append(slices.Clone(path), n)
+		if !mappable || !isVarRef(expr, name) {
+			return nil, strings.Join(p, ".")
+		}
+		paths = append(paths, p)
+	}
+	count := map[string]int{}
+	for _, nb := range body.Blocks {
+		count[nb.Type]++
+	}
+	for _, nb := range body.Blocks {
+		if !bodyRefersTo(nb.Body, name) {
+			continue
+		}
+		single := mappable && !resourceMetaBlocks[nb.Type] && len(nb.Labels) == 0 && count[nb.Type] == 1
+		sub, where := varUses(nb.Body, name, append(slices.Clone(path), nb.Type), single)
+		if where != "" {
+			return nil, where
+		}
+		paths = append(paths, sub...)
+	}
+	return paths, ""
 }
 
 // callsBlock matches instances of the module block `module "<name>"` in
@@ -183,10 +214,11 @@ func (w *Workspace) callsBlock(parentDir, name string) callsFunc {
 	}
 }
 
-// site is a top-level resource attribute whose value comes from the code
-// being rewritten.
+// site is a resource attribute (see plan.AttrDrift.Path) whose value
+// comes from the code being rewritten.
 type site struct {
-	typ, name, attr string
+	typ, name string
+	path      []string
 }
 
 // callsFunc reports whether instances of a module call path execute the
@@ -224,7 +256,7 @@ func (w *Workspace) checkShared(calls callsFunc, sites []site, want interface{})
 			if !ok {
 				continue
 			}
-			v, affected, reason := in.Actual(s.attr)
+			v, affected, reason := in.Actual(s.path)
 			if !affected {
 				continue
 			}
@@ -232,7 +264,7 @@ func (w *Workspace) checkShared(calls callsFunc, sites []site, want interface{})
 				return fmt.Sprintf("shared module code: %s %s", in.Address, reason)
 			}
 			if !ctyconv.Equal(v, want) {
-				return fmt.Sprintf("shared module code: actual %s differs on %s", s.attr, in.Address)
+				return fmt.Sprintf("shared module code: actual %s differs on %s", strings.Join(s.path, "."), in.Address)
 			}
 			matched++
 		}

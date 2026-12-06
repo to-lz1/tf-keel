@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,13 +53,19 @@ type ResourceDrift struct {
 	Attrs         []AttrDrift
 }
 
-// AttrDrift is a single top-level attribute whose code value (After)
-// differs from the real infrastructure value (Before).
+// AttrDrift is a single attribute whose code value (After) differs from
+// the real infrastructure value (Before). It is a top-level attribute of the
+// resource, or one inside nested blocks (see Nested).
 type AttrDrift struct {
 	Name      string
+	Path      []string    // nested block names from the resource body, then Name
 	Before    interface{} // actual value in the real environment
 	After     interface{} // value evaluated from current .tf code
-	Sensitive bool
+	Sensitive bool        // the value is, or contains, a sensitive value
+	Unknown   bool        // the value after apply is, or contains, an unknown value
+
+	// Sub-structures of after_unknown / *_sensitive for this value.
+	unknown, beforeSensitive, afterSensitive interface{}
 }
 
 // Load reads and decodes a plan JSON file. Numbers are kept as json.Number
@@ -91,8 +98,9 @@ func Load(path string) (*Plan, error) {
 }
 
 // Drifts returns drifted attributes for every managed resource whose
-// actions include "update". Attributes that are unknown after apply are
-// ignored; they are computed values, not drift.
+// actions include "update". Attributes that are (partly) unknown after
+// apply are flagged Unknown: unless the caller can narrow them down via
+// Nested, they are computed values, not drift.
 func (p *Plan) Drifts() []ResourceDrift {
 	var out []ResourceDrift
 	for _, rc := range p.ResourceChanges {
@@ -113,21 +121,8 @@ func (p *Plan) Drifts() []ResourceDrift {
 			Name:          rc.Name,
 			HasIndex:      rc.Index != nil,
 		}
-		for _, k := range unionKeys(before, after) {
-			if containsTrue(child(rc.Change.AfterUnknown, k)) {
-				continue
-			}
-			b, a := before[k], after[k]
-			if ctyconv.Equal(a, b) {
-				continue
-			}
-			rd.Attrs = append(rd.Attrs, AttrDrift{
-				Name:      k,
-				Before:    b,
-				After:     a,
-				Sensitive: containsTrue(child(rc.Change.BeforeSensitive, k)) || containsTrue(child(rc.Change.AfterSensitive, k)),
-			})
-		}
+		c := rc.Change
+		rd.Attrs = diffAttrs(nil, before, after, c.AfterUnknown, c.BeforeSensitive, c.AfterSensitive)
 		if len(rd.Attrs) > 0 {
 			out = append(out, rd)
 		}
@@ -165,11 +160,12 @@ func (p *Plan) Instances() []Instance {
 	return out
 }
 
-// Actual returns the real-infrastructure value of a top-level attribute.
-// affected is false for instances a code change cannot touch (they are
-// being deleted or forgotten). A non-empty reason means the value cannot be
-// relied on.
-func (in Instance) Actual(attr string) (v interface{}, affected bool, reason string) {
+// Actual returns the real-infrastructure value of an attribute, given as a
+// path of single nested blocks ending with the attribute name (see
+// AttrDrift.Path). affected is false for instances a code change cannot
+// touch (they are being deleted or forgotten). A non-empty reason means the
+// value cannot be relied on.
+func (in Instance) Actual(path []string) (v interface{}, affected bool, reason string) {
 	switch strings.Join(in.change.Actions, ",") {
 	case "update", "no-op":
 	case "delete", "forget":
@@ -177,17 +173,110 @@ func (in Instance) Actual(attr string) (v interface{}, affected bool, reason str
 	default:
 		return nil, true, "is planned to " + strings.Join(in.change.Actions, "/")
 	}
-	before, ok := in.change.Before.(map[string]interface{})
-	if !ok {
-		return nil, true, "has no prior value"
+	cur := in.change.Before
+	unknown, bs, as := in.change.AfterUnknown, in.change.BeforeSensitive, in.change.AfterSensitive
+	for i, k := range path {
+		m, ok := cur.(map[string]interface{})
+		if !ok {
+			if i == 0 {
+				return nil, true, "has no prior value"
+			}
+			return nil, true, "has no single " + strings.Join(path[:i], ".") + " block"
+		}
+		cur, unknown, bs, as = m[k], child(unknown, k), child(bs, k), child(as, k)
+		if i < len(path)-1 {
+			elems, ok := blockElems(cur)
+			if !ok || len(elems) != 1 {
+				return nil, true, "has no single " + strings.Join(path[:i+1], ".") + " block"
+			}
+			cur, unknown, bs, as = elems[0], single(unknown), single(bs), single(as)
+		}
 	}
-	if containsTrue(child(in.change.AfterUnknown, attr)) {
+	attr := strings.Join(path, ".")
+	if containsTrue(unknown) {
 		return nil, true, "has an unknown value for " + attr
 	}
-	if containsTrue(child(in.change.BeforeSensitive, attr)) || containsTrue(child(in.change.AfterSensitive, attr)) {
+	if containsTrue(bs) || containsTrue(as) {
 		return nil, true, "has a sensitive value for " + attr
 	}
-	return before[attr], true, ""
+	return cur, true, ""
+}
+
+func diffAttrs(path []string, before, after map[string]interface{}, unknown, beforeSens, afterSens interface{}) []AttrDrift {
+	var out []AttrDrift
+	for _, k := range unionKeys(before, after) {
+		b, a := before[k], after[k]
+		if ctyconv.Equal(a, b) {
+			continue
+		}
+		ad := AttrDrift{
+			Name:            k,
+			Path:            append(slices.Clone(path), k),
+			Before:          b,
+			After:           a,
+			unknown:         child(unknown, k),
+			beforeSensitive: child(beforeSens, k),
+			afterSensitive:  child(afterSens, k),
+		}
+		ad.Unknown = containsTrue(ad.unknown)
+		ad.Sensitive = containsTrue(ad.beforeSensitive) || containsTrue(ad.afterSensitive)
+		out = append(out, ad)
+	}
+	return out
+}
+
+// BlockCounts returns how many nested block values Before and After hold.
+// A single object (nesting mode "single") counts as one block. ok is false
+// if either value is not shaped like nested blocks.
+func (ad AttrDrift) BlockCounts() (before, after int, ok bool) {
+	b, ok1 := blockElems(ad.Before)
+	a, ok2 := blockElems(ad.After)
+	return len(b), len(a), ok1 && ok2
+}
+
+// Nested diffs the attributes inside a nested block attribute whose
+// BlockCounts are both 1.
+func (ad AttrDrift) Nested() []AttrDrift {
+	b, _ := blockElems(ad.Before)
+	a, _ := blockElems(ad.After)
+	if len(b) != 1 || len(a) != 1 {
+		return nil
+	}
+	return diffAttrs(ad.Path, b[0], a[0], single(ad.unknown), single(ad.beforeSensitive), single(ad.afterSensitive))
+}
+
+// blockElems interprets a value as nested blocks: a list of objects, a
+// single object, or null (no blocks).
+func blockElems(v interface{}) ([]map[string]interface{}, bool) {
+	switch t := v.(type) {
+	case nil:
+		return nil, true
+	case map[string]interface{}:
+		return []map[string]interface{}{t}, true
+	case []interface{}:
+		out := make([]map[string]interface{}, 0, len(t))
+		for _, e := range t {
+			m, ok := e.(map[string]interface{})
+			if !ok {
+				return nil, false
+			}
+			out = append(out, m)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// single returns the after_unknown / *_sensitive entry for the only block
+// of a nested block value.
+func single(v interface{}) interface{} {
+	if l, ok := v.([]interface{}); ok {
+		if len(l) == 0 {
+			return nil
+		}
+		return l[0]
+	}
+	return v
 }
 
 func (c Change) isUpdate() bool {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -159,7 +160,9 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 	skipAll := func(reason string) []report.Result {
 		out := make([]report.Result, 0, len(rd.Attrs))
 		for _, ad := range rd.Attrs {
-			out = append(out, newResult(rd, ad, "", report.Skipped, reason))
+			if !ad.Unknown { // computed values are not drift
+				out = append(out, newResult(rd, ad, "", report.Skipped, reason))
+			}
 		}
 		return out
 	}
@@ -196,20 +199,26 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 		return skipAll("count resource")
 	}
 
-	out := make([]report.Result, 0, len(rd.Attrs))
-	for _, ad := range rd.Attrs {
-		fx := fix{file: ref.file}
-		if rd.ModuleKey == "" {
-			fx.status, fx.reason = applyAttr(body, ad)
-		} else {
-			fx = w.applyModuleAttr(dir, rd, ref, ad)
+	var out []report.Result
+	for _, top := range rd.Attrs {
+		for _, it := range expand(body, top) {
+			if it.reason != "" {
+				out = append(out, newResult(rd, it.ad, ref.file.Path, report.Skipped, it.reason))
+				continue
+			}
+			fx := fix{file: ref.file}
+			if rd.ModuleKey == "" {
+				fx.status, fx.reason = applyAttr(it.body, it.ad)
+			} else {
+				fx = w.applyModuleAttr(dir, rd, ref.file, it.body, it.ad)
+			}
+			if fx.status == report.Fixed {
+				fx.file.dirty = true
+			}
+			r := newResult(rd, it.ad, fx.file.Path, fx.status, fx.reason)
+			r.Via = fx.via
+			out = append(out, r)
 		}
-		if fx.status == report.Fixed {
-			fx.file.dirty = true
-		}
-		r := newResult(rd, ad, fx.file.Path, fx.status, fx.reason)
-		r.Via = fx.via
-		out = append(out, r)
 	}
 	return out
 }
@@ -233,7 +242,7 @@ func lookupAttr(body *hclwrite.Body, ad plan.AttrDrift) (*hclwrite.Attribute, st
 	if ad.Sensitive {
 		return nil, "sensitive attribute"
 	}
-	if hasNestedBlock(body, ad.Name) {
+	if blocks, dynamic := nestedBlocks(body, ad.Name); len(blocks) > 0 || dynamic {
 		return nil, "nested block"
 	}
 	attr := body.GetAttribute(ad.Name)
@@ -270,18 +279,6 @@ func setValue(body *hclwrite.Body, name string, actual interface{}) (report.Stat
 	}
 	body.SetAttributeValue(name, val)
 	return report.Fixed, ""
-}
-
-func hasNestedBlock(body *hclwrite.Body, name string) bool {
-	for _, b := range body.Blocks() {
-		if b.Type() == name {
-			return true
-		}
-		if labels := b.Labels(); b.Type() == "dynamic" && len(labels) > 0 && labels[0] == name {
-			return true
-		}
-	}
-	return false
 }
 
 // uniqueBlock finds the single block with the given type and labels in dir.
@@ -360,7 +357,7 @@ func writeAtomic(path string, data []byte, mode fs.FileMode) error {
 func newResult(rd plan.ResourceDrift, ad plan.AttrDrift, file string, status report.Status, reason string) report.Result {
 	r := report.Result{
 		Address:   rd.Address,
-		Attribute: ad.Name,
+		Attribute: strings.Join(ad.Path, "."),
 		Code:      report.FormatValue(ad.After),
 		Actual:    report.FormatValue(ad.Before),
 		File:      file,
