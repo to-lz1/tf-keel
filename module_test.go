@@ -235,3 +235,133 @@ func TestModuleOutsideDir(t *testing.T) {
 		t.Fatalf("exit = %d, want dry-run diff for the module outside -dir:\n%s", code, out)
 	}
 }
+
+func TestModuleVariable(t *testing.T) {
+	const varModule = `variable "dns" {
+  type = bool
+
+  validation {
+    condition     = var.dns != null
+    error_message = "required"
+  }
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = var.dns
+}
+`
+	const call = `module "network" {
+  source = "./modules/network"
+  dns    = true # keep comments
+}
+`
+	drift := func(addr string) map[string]interface{} {
+		return rc(addr, "aws_vpc", "main", "update", kv{"enable_dns_hostnames": false}, kv{"enable_dns_hostnames": true})
+	}
+
+	for _, tc := range []struct {
+		name      string
+		root      string
+		extra     string // appended to the module code
+		modJSON   string
+		changes   []map[string]interface{}
+		wantCode  int
+		wantFixed bool
+		wantOut   string
+	}{
+		{
+			name: "literal argument", root: call,
+			changes:  []map[string]interface{}{drift("module.network")},
+			wantCode: exitOK, wantFixed: true, wantOut: `via var.dns of module "network"`,
+		},
+		{
+			name: "every direct use agrees", root: call,
+			extra: "resource \"aws_vpc\" \"other\" {\n  enable_dns_support = var.dns\n}\n",
+			changes: []map[string]interface{}{drift("module.network"),
+				rc("module.network", "aws_vpc", "other", "no-op", kv{"enable_dns_support": false}, kv{"enable_dns_support": false})},
+			wantCode: exitOK, wantFixed: true,
+		},
+		{
+			name: "another direct use disagrees", root: call,
+			extra: "resource \"aws_vpc\" \"other\" {\n  enable_dns_support = var.dns\n}\n",
+			changes: []map[string]interface{}{drift("module.network"),
+				rc("module.network", "aws_vpc", "other", "no-op", kv{"enable_dns_support": true}, kv{"enable_dns_support": true})},
+			wantCode: exitSkipped, wantOut: "actual enable_dns_support differs on module.network.aws_vpc.other",
+		},
+		{
+			name: "used in an output", root: call,
+			extra:    "output \"dns\" {\n  value = var.dns\n}\n",
+			changes:  []map[string]interface{}{drift("module.network")},
+			wantCode: exitSkipped, wantOut: `var.dns is also used in output "dns" (value)`,
+		},
+		{
+			name: "used in a nested block", root: call,
+			extra:    "resource \"aws_x\" \"y\" {\n  lifecycle {\n    prevent_destroy = var.dns\n  }\n}\n",
+			changes:  []map[string]interface{}{drift("module.network")},
+			wantCode: exitSkipped, wantOut: `var.dns is also used in resource "aws_x" "y" (lifecycle block)`,
+		},
+		{
+			name: "argument not set", root: "module \"network\" {\n  source = \"./modules/network\"\n}\n",
+			changes:  []map[string]interface{}{drift("module.network")},
+			wantCode: exitSkipped, wantOut: `var.dns is not set by module "network" (variable default)`,
+		},
+		{
+			name: "argument is an expression", root: "module \"network\" {\n  source = \"./modules/network\"\n  dns    = var.root_dns\n}\n",
+			changes:  []map[string]interface{}{drift("module.network")},
+			wantCode: exitSkipped, wantOut: `argument dns of module "network": expression/variable reference (var.root_dns)`,
+		},
+		{
+			name: "count module, all instances drifted alike",
+			root: "module \"network\" {\n  source = \"./modules/network\"\n  count  = 2\n  dns    = true\n}\n",
+			changes:  []map[string]interface{}{drift("module.network[0]"), drift("module.network[1]")},
+			wantCode: exitOK, wantFixed: true,
+		},
+		{
+			name: "count module, one instance without drift",
+			root: "module \"network\" {\n  source = \"./modules/network\"\n  count  = 2\n  dns    = true\n}\n",
+			changes: []map[string]interface{}{drift("module.network[0]"),
+				rc("module.network[1]", "aws_vpc", "main", "no-op", kv{"enable_dns_hostnames": true}, kv{"enable_dns_hostnames": true})},
+			wantCode: exitSkipped, wantOut: "differs on module.network[1].aws_vpc.main",
+		},
+		{
+			name: "same source, other call is unaffected",
+			root: call + "\nmodule \"other\" {\n  source = \"./modules/network\"\n  dns    = true\n}\n",
+			modJSON: manifest("network", "./modules/network", "modules/network", "other", "./modules/network", "modules/network"),
+			changes: []map[string]interface{}{drift("module.network"),
+				rc("module.other", "aws_vpc", "main", "no-op", kv{"enable_dns_hostnames": true}, kv{"enable_dns_hostnames": true})},
+			wantCode: exitOK, wantFixed: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.modJSON == "" {
+				tc.modJSON = manifest("network", "./modules/network", "modules/network")
+			}
+			dir := t.TempDir()
+			writeTree(t, dir, map[string]string{
+				"main.tf":                         tc.root,
+				"modules/network/main.tf":         varModule + tc.extra,
+				".terraform/modules/modules.json": tc.modJSON,
+			})
+			planPath := writePlan(t, t.TempDir(), true, tc.changes...)
+
+			code, out := runIn(t, "-plan", planPath, "-dir", dir)
+			if code != tc.wantCode {
+				t.Fatalf("exit = %d, want %d\n%s", code, tc.wantCode, out)
+			}
+			if !strings.Contains(out, tc.wantOut) {
+				t.Errorf("output missing %q:\n%s", tc.wantOut, out)
+			}
+			got := readFile(t, filepath.Join(dir, "main.tf"))
+			if fixed := strings.Contains(got, "dns    = false"); fixed != tc.wantFixed {
+				t.Errorf("fixed = %v, want %v:\n%s", fixed, tc.wantFixed, got)
+			}
+			if tc.wantFixed && !strings.Contains(got, "# keep comments") && strings.Contains(tc.root, "# keep comments") {
+				t.Errorf("comment lost:\n%s", got)
+			}
+			if mod := readFile(t, filepath.Join(dir, "modules/network/main.tf")); mod != varModule+tc.extra {
+				t.Errorf("module code must not change:\n%s", mod)
+			}
+		})
+	}
+}

@@ -179,17 +179,18 @@ func (w *Workspace) applyResource(rd plan.ResourceDrift) []report.Result {
 
 	out := make([]report.Result, 0, len(rd.Attrs))
 	for _, ad := range rd.Attrs {
-		var status report.Status
-		var reason string
+		fx := fix{file: ref.file}
 		if rd.ModuleKey == "" {
-			status, reason = applyAttr(body, ad)
+			fx.status, fx.reason = applyAttr(body, ad)
 		} else {
-			status, reason = w.applyModuleAttr(dir, rd, body, ad)
+			fx = w.applyModuleAttr(dir, rd, ref, ad)
 		}
-		if status == report.Fixed {
-			ref.file.dirty = true
+		if fx.status == report.Fixed {
+			fx.file.dirty = true
 		}
-		out = append(out, newResult(rd, ad, ref.file.Path, status, reason))
+		r := newResult(rd, ad, fx.file.Path, fx.status, fx.reason)
+		r.Via = fx.via
+		out = append(out, r)
 	}
 	return out
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -51,21 +52,129 @@ func (w *Workspace) moduleDir(key string) (string, error) {
 	return e.Dir, nil
 }
 
+// fix is the outcome for one drifted attribute. file is where the fix is
+// (or would be) written.
+type fix struct {
+	status report.Status
+	reason string
+	file   *File
+	via    string
+}
+
 // applyModuleAttr fixes a drifted attribute of a resource defined in a
 // local module. The module code may be shared by several module instances,
 // so it is only rewritten if every affected instance agrees on the value.
-func (w *Workspace) applyModuleAttr(dir string, rd plan.ResourceDrift, body *hclwrite.Body, ad plan.AttrDrift) (report.Status, string) {
+func (w *Workspace) applyModuleAttr(dir string, rd plan.ResourceDrift, ref blockRef, ad plan.AttrDrift) fix {
+	skip := func(reason string) fix {
+		return fix{status: report.Skipped, reason: reason, file: ref.file}
+	}
+	body := ref.block.Body()
 	attr, reason := lookupAttr(body, ad)
-	if reason == "" {
-		reason = checkLiteral(attr, ad.Before)
-	}
-	if reason == "" {
-		reason = w.checkShared(w.callsDir(dir), []site{{rd.Type, rd.Name, ad.Name}}, ad.Before)
-	}
 	if reason != "" {
-		return report.Skipped, reason
+		return skip(reason)
 	}
-	return setValue(body, ad.Name, ad.Before)
+	if name, ok := varName(attr); ok {
+		return w.applyModuleArg(dir, rd.ModuleKey, name, ad, skip)
+	}
+	if reason := checkLiteral(attr, ad.Before); reason != "" {
+		return skip(reason)
+	}
+	if reason := w.checkShared(w.callsDir(dir), []site{{rd.Type, rd.Name, ad.Name}}, ad.Before); reason != "" {
+		return skip(reason)
+	}
+	status, reason := setValue(body, ad.Name, ad.Before)
+	return fix{status: status, reason: reason, file: ref.file}
+}
+
+// applyModuleArg fixes drift on an attribute set to exactly var.<name> by
+// rewriting the literal argument of the calling module block. Every other
+// use of the variable must also be such an attribute, so that the effect
+// of the new argument value can be checked against the plan.
+func (w *Workspace) applyModuleArg(dir, key, name string, ad plan.AttrDrift, skip func(string) fix) fix {
+	parentDir, err := w.moduleDir(modules.Parent(key))
+	if err != nil {
+		return skip(err.Error())
+	}
+	call, reason := w.uniqueBlock(parentDir, "module", modules.Name(key))
+	if reason != "" {
+		return skip(reason)
+	}
+	callDesc := fmt.Sprintf("module %q", modules.Name(key))
+	body := call.block.Body()
+	arg := body.GetAttribute(name)
+	if arg == nil {
+		return skip(fmt.Sprintf("var.%s is not set by %s (variable default)", name, callDesc))
+	}
+	if reason := checkLiteral(arg, ad.Before); reason != "" {
+		return skip(fmt.Sprintf("argument %s of %s: %s", name, callDesc, reason))
+	}
+	sites, reason := w.varSites(dir, name)
+	if reason != "" {
+		return skip(reason)
+	}
+	if reason := w.checkShared(w.callsBlock(parentDir, modules.Name(key)), sites, ad.Before); reason != "" {
+		return skip(reason)
+	}
+	status, reason := setValue(body, name, ad.Before)
+	return fix{status: status, reason: reason, file: call.file, via: "via var." + name + " of " + callDesc}
+}
+
+// varSites returns every use of var.<name> in the module code in dir. Only
+// whole-expression uses as top-level attributes of resources without
+// count/for_each are allowed; any other use (locals, outputs, nested
+// blocks, interpolation, ...) makes the effect unverifiable.
+func (w *Workspace) varSites(dir, name string) ([]site, string) {
+	var sites []site
+	for _, f := range w.byDir[dir] {
+		file, diags := hclsyntax.ParseConfig(f.AST.Bytes(), f.Path, hcl.InitialPos)
+		if diags.HasErrors() {
+			return nil, "cannot parse " + f.Path
+		}
+		for _, b := range file.Body.(*hclsyntax.Body).Blocks {
+			if b.Type == "variable" && len(b.Labels) == 1 && b.Labels[0] == name {
+				continue // its own validation rules
+			}
+			isResource := b.Type == "resource" && len(b.Labels) == 2 &&
+				b.Body.Attributes["count"] == nil && b.Body.Attributes["for_each"] == nil
+			attrs := make([]string, 0, len(b.Body.Attributes))
+			for n := range b.Body.Attributes {
+				attrs = append(attrs, n)
+			}
+			sort.Strings(attrs)
+			for _, n := range attrs {
+				expr := b.Body.Attributes[n].Expr
+				if !refersTo(expr, name) {
+					continue
+				}
+				if isResource && isVarRef(expr, name) {
+					sites = append(sites, site{b.Labels[0], b.Labels[1], n})
+					continue
+				}
+				return nil, fmt.Sprintf("var.%s is also used in %s (%s)", name, blockDesc(b), n)
+			}
+			for _, nb := range b.Body.Blocks {
+				if bodyRefersTo(nb.Body, name) {
+					return nil, fmt.Sprintf("var.%s is also used in %s (%s block)", name, blockDesc(b), nb.Type)
+				}
+			}
+		}
+	}
+	return sites, ""
+}
+
+// callsBlock matches instances of the module block `module "<name>"` in
+// parentDir (which may itself be called several times).
+func (w *Workspace) callsBlock(parentDir, name string) callsFunc {
+	return func(key string) (bool, error) {
+		if key == "" || modules.Name(key) != name {
+			return false, nil
+		}
+		d, err := w.moduleDir(modules.Parent(key))
+		if errors.Is(err, errNonLocal) {
+			return false, nil
+		}
+		return d == parentDir, err
+	}
 }
 
 // site is a top-level resource attribute whose value comes from the code
@@ -126,6 +235,59 @@ func (w *Workspace) checkShared(calls callsFunc, sites []site, want interface{})
 		return "no instance of the module code found in plan"
 	}
 	return ""
+}
+
+// varName returns <name> if attr is exactly `var.<name>`.
+func varName(attr *hclwrite.Attribute) (string, bool) {
+	expr, ok := parseAttrExpr(attr)
+	if !ok {
+		return "", false
+	}
+	trav, ok := expr.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(trav.Traversal) != 2 || trav.Traversal.RootName() != "var" {
+		return "", false
+	}
+	step, ok := trav.Traversal[1].(hcl.TraverseAttr)
+	return step.Name, ok
+}
+
+func isVarRef(expr hclsyntax.Expression, name string) bool {
+	trav, ok := expr.(*hclsyntax.ScopeTraversalExpr)
+	return ok && len(trav.Traversal) == 2 && refersTo(expr, name)
+}
+
+func refersTo(expr hclsyntax.Expression, name string) bool {
+	for _, t := range expr.Variables() {
+		if t.RootName() != "var" || len(t) < 2 {
+			continue
+		}
+		if step, ok := t[1].(hcl.TraverseAttr); ok && step.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func bodyRefersTo(body *hclsyntax.Body, name string) bool {
+	for _, a := range body.Attributes {
+		if refersTo(a.Expr, name) {
+			return true
+		}
+	}
+	for _, b := range body.Blocks {
+		if bodyRefersTo(b.Body, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func blockDesc(b *hclsyntax.Block) string {
+	s := b.Type
+	for _, l := range b.Labels {
+		s += fmt.Sprintf(" %q", l)
+	}
+	return s
 }
 
 // stringLiteral returns the value of an attribute that is a plain string.

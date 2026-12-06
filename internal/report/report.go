@@ -22,6 +22,7 @@ type Result struct {
 	Code      string // value in .tf (plan "after")
 	Actual    string // value in real infrastructure (plan "before")
 	File      string
+	Via       string // how the fix reaches the attribute, if not written in place
 	Status    Status
 	Reason    string
 }
@@ -82,8 +83,12 @@ func Render(w io.Writer, results []Result, warnings []string, dryRun bool) {
 		fmt.Fprintln(w, "| Resource | Attribute | Code (after) → Actual (before) | File |")
 		fmt.Fprintln(w, "|---|---|---|---|")
 		for _, r := range fixed {
+			file := code(r.File)
+			if r.Via != "" {
+				file += " (" + cell(r.Via) + ")"
+			}
 			fmt.Fprintf(w, "| %s | %s | %s → %s | %s |\n",
-				code(r.Address), code(r.Attribute), code(r.Code), code(r.Actual), code(r.File))
+				code(r.Address), code(r.Attribute), code(r.Code), code(r.Actual), file)
 		}
 		fmt.Fprintln(w)
 	}
